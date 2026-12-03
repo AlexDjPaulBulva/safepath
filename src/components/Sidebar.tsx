@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import polyline from '@mapbox/polyline';
 import { AddressSearchInput } from './AddressSearchInput';
 import { SafeHavenFeature } from '../lib/opendata';
-import { RouteResult } from '../lib/routing';
+import { RouteResult, PAUSE_SAFE_ROUTING_FASTEST_ONLY } from '../lib/routing';
 import { SafetyReveal } from '../types/safety';
 import { PrivacyModal } from './PrivacyModal';
 import { terminateChildNavigation, dispatchRouteToChild } from '../lib/liveSync';
@@ -159,8 +159,8 @@ function RouteCard({
     <div className="w-full text-left p-4 rounded-xl border border-emerald-500/80 bg-emerald-950/20 shadow-[0_0_20px_rgba(16,185,129,0.12)] mb-3 relative overflow-hidden">
       {/* 3. Sjednocené záhlaví bez štítku "VYBRÁNO" a bez duplicit */}
       <h4 className="text-base sm:text-lg font-bold mb-1.5 text-emerald-400 flex items-center gap-2">
-        <span>🛡️</span>
-        <span>Doporučená bezpečná trasa</span>
+        <span>{PAUSE_SAFE_ROUTING_FASTEST_ONLY ? '⚡' : '🛡️'}</span>
+        <span>{PAUSE_SAFE_ROUTING_FASTEST_ONLY ? 'Nejrychlejší trasa' : 'Doporučená bezpečná trasa'}</span>
       </h4>
       <p className="text-xs text-slate-400 mb-2 leading-relaxed">{route.description}</p>
       <p className="text-xs text-emerald-200/90 mb-3 leading-relaxed border-l-2 border-emerald-500/60 pl-2 font-medium">
@@ -170,11 +170,15 @@ function RouteCard({
       {/* Ověřená bezpečnostní charakteristika */}
       <div className="mb-3 px-3 py-2 rounded-lg bg-emerald-950/60 border border-emerald-700/60 flex flex-wrap items-center justify-between gap-1.5 text-xs">
         <div className="flex items-center gap-1.5 text-emerald-300 font-semibold text-[11px] leading-tight min-w-0">
-          <span>🚦</span>
-          <span>100 % světelně řízených přechodů</span>
+          <span>{PAUSE_SAFE_ROUTING_FASTEST_ONLY ? '⚡' : '🚦'}</span>
+          <span>
+            {PAUSE_SAFE_ROUTING_FASTEST_ONLY
+              ? 'Bezpečnostní trasování dočasně pozastaveno'
+              : '100 % světelně řízených přechodů'}
+          </span>
         </div>
         <span className="text-[10px] text-emerald-300 font-bold bg-emerald-900/80 px-2 py-0.5 rounded border border-emerald-600/60 whitespace-nowrap flex-shrink-0 self-center">
-          Chráněná cesta ✓
+          {PAUSE_SAFE_ROUTING_FASTEST_ONLY ? 'Čistě nejrychlejší' : 'Chráněná cesta ✓'}
         </span>
       </div>
       

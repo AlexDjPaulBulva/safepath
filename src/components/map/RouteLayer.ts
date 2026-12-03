@@ -1,6 +1,8 @@
 import * as maplibregl from 'maplibre-gl';
 import { ensureBaseStyleAndLayers } from './MapCore';
 
+const PEDESTRIAN_DOT_IMAGE_ID = 'pedestrian-route-dot';
+
 /**
  * Normalizuje a ověří pole souřadnic pro MapLibre GeoJSON.
  * MapLibre vyžaduje formát [lng, lat].
@@ -59,11 +61,59 @@ export function normalizeRouteCoords(raw: any[]): [number, number][] {
   return deduped.length >= 2 ? deduped : cleaned;
 }
 
-// Výchozí hodnoty vrstev trasy
-const DEFAULT_GLOW_OPACITY = 0.65;
-const DEFAULT_GLOW_BLUR = 3;
+/**
+ * Vygeneruje ostrý SVG/Canvas sprite kuličky pro pěší navigaci (smaragdový střed + výrazný bílý lem + jemný stín)
+ * po vzoru Google Maps pěší trasy.
+ */
+function ensurePedestrianDotImage(map: maplibregl.Map): void {
+  if (!map || map.hasImage(PEDESTRIAN_DOT_IMAGE_ID)) return;
+
+  try {
+    const size = 36;
+    const cx = size / 2;
+    const cy = size / 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Jemný tmavý stín pro čitelnost i na světlých chodnících
+    ctx.beginPath();
+    ctx.arc(cx, cy + 1, 13.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    ctx.fill();
+
+    // Výrazný bílý obrysový lem (kroužek)
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    // Vnitřní sytá pěší kulička (SafePath smaragdová)
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8.6, 0, Math.PI * 2);
+    ctx.fillStyle = '#059669';
+    ctx.fill();
+
+    // Jemný vnitřní okraj pro ostrost na Retina/HiDPI displejích
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8.6, 0, Math.PI * 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#047857';
+    ctx.stroke();
+
+    const imageData = ctx.getImageData(0, 0, size, size);
+    map.addImage(PEDESTRIAN_DOT_IMAGE_ID, imageData, { pixelRatio: 2 });
+  } catch (err) {
+    console.warn('RouteLayer: Nelze vytvořit sprite pěší tečky:', err);
+  }
+}
+
+// Výchozí hodnoty vrstev pěší trasy
+const DEFAULT_GLOW_OPACITY = 0.18;
+const DEFAULT_GLOW_BLUR = 1.5;
 const DEFAULT_CORE_OPACITY = 1.0;
-const DEFAULT_CORE_COLOR = '#059669';
 
 // Správa animační smyčky dýchání (pulse) pouze pro výpočty trasy trvající skutečně > 1000 ms
 let breathingAnimationId: number | null = null;
@@ -94,9 +144,13 @@ export function stopRouteBreathing(map?: maplibregl.Map | null) {
         targetMap.setPaintProperty('safe-route-glow', 'line-opacity', DEFAULT_GLOW_OPACITY);
         targetMap.setPaintProperty('safe-route-glow', 'line-blur', DEFAULT_GLOW_BLUR);
       }
-      if (targetMap.getLayer('safe-route-core')) {
-        targetMap.setPaintProperty('safe-route-core', 'line-opacity', DEFAULT_CORE_OPACITY);
-        targetMap.setPaintProperty('safe-route-core', 'line-color', DEFAULT_CORE_COLOR);
+      const coreLayer = targetMap.getLayer('safe-route-core');
+      if (coreLayer) {
+        if (coreLayer.type === 'symbol') {
+          targetMap.setPaintProperty('safe-route-core', 'icon-opacity', DEFAULT_CORE_OPACITY);
+        } else {
+          targetMap.setPaintProperty('safe-route-core', 'line-opacity', DEFAULT_CORE_OPACITY);
+        }
       }
     } catch {
       // Ignorovat, pokud se styl právě mění
@@ -124,7 +178,8 @@ export function startRouteBreathing(map: maplibregl.Map) {
       return;
     }
 
-    if (!map.getStyle() || !map.getLayer('safe-route-glow') || !map.getLayer('safe-route-core')) {
+    const coreLayer = map.getLayer('safe-route-core');
+    if (!map.getStyle() || !map.getLayer('safe-route-glow') || !coreLayer) {
       breathingAnimationId = requestAnimationFrame(step);
       return;
     }
@@ -133,13 +188,17 @@ export function startRouteBreathing(map: maplibregl.Map) {
       const elapsed = performance.now() - breathingStartTime;
       const wave = (Math.sin((elapsed / 1000) * Math.PI * 1.33) + 1) / 2;
 
-      const currentGlowOpacity = 0.35 + wave * 0.40;
-      const currentGlowBlur = 2.0 + wave * 3.0;
-      const currentCoreOpacity = 0.75 + wave * 0.25;
+      const currentGlowOpacity = 0.10 + wave * 0.20;
+      const currentGlowBlur = 1.0 + wave * 2.0;
+      const currentCoreOpacity = 0.65 + wave * 0.35;
 
       map.setPaintProperty('safe-route-glow', 'line-opacity', currentGlowOpacity);
       map.setPaintProperty('safe-route-glow', 'line-blur', currentGlowBlur);
-      map.setPaintProperty('safe-route-core', 'line-opacity', currentCoreOpacity);
+      if (coreLayer.type === 'symbol') {
+        map.setPaintProperty('safe-route-core', 'icon-opacity', currentCoreOpacity);
+      } else {
+        map.setPaintProperty('safe-route-core', 'line-opacity', currentCoreOpacity);
+      }
 
       breathingAnimationId = requestAnimationFrame(step);
     } catch {
@@ -213,6 +272,9 @@ export function renderRoute(
   // Zajistíme, že základní styl a podkladové vrstvy jsou neporušeny
   ensureBaseStyleAndLayers(map);
 
+  // Registrace sprite ikony pěší tečky pro aktuální styl mapy
+  ensurePedestrianDotImage(map);
+
   // Zastavíme čekací animaci a obnovíme čisté zobrazení trasy
   stopRouteBreathing(map);
 
@@ -236,17 +298,17 @@ export function renderRoute(
       source.setData(geojsonData);
     }
 
-    const glowOpacity = isPending ? 0.45 : DEFAULT_GLOW_OPACITY;
-    const coreOpacity = isPending ? 0.75 : DEFAULT_CORE_OPACITY;
-    const coreColor = DEFAULT_CORE_COLOR;
+    const glowOpacity = isPending ? 0.12 : DEFAULT_GLOW_OPACITY;
+    const coreOpacity = isPending ? 0.72 : DEFAULT_CORE_OPACITY;
 
+    // 1. Jemný podkladový koridor pod pěšími tečkami (udržuje čitelnost i při oddálení)
     if (!map.getLayer('safe-route-glow')) {
       map.addLayer({
         id: 'safe-route-glow',
         type: 'line',
         source: 'safe-route-source',
-        layout: { 
-          'line-join': 'round', 
+        layout: {
+          'line-join': 'round',
           'line-cap': 'round',
           'visibility': 'visible'
         },
@@ -254,7 +316,7 @@ export function renderRoute(
           'line-color': '#10b981',
           'line-opacity': glowOpacity,
           'line-blur': DEFAULT_GLOW_BLUR,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 6, 13, 10, 16, 18]
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 13, 5, 16, 7]
         }
       });
     } else {
@@ -263,27 +325,37 @@ export function renderRoute(
       map.setPaintProperty('safe-route-glow', 'line-blur', DEFAULT_GLOW_BLUR);
     }
 
+    // 2. Pěší styl trasy: pravidelná tečkovaná/kuličková linie s bílým lemem (jako Google Maps pro chodce)
+    const existingCore = map.getLayer('safe-route-core');
+    if (existingCore && existingCore.type !== 'symbol') {
+      map.removeLayer('safe-route-core');
+    }
+
     if (!map.getLayer('safe-route-core')) {
       map.addLayer({
         id: 'safe-route-core',
-        type: 'line',
+        type: 'symbol',
         source: 'safe-route-source',
-        layout: { 
-          'line-join': 'round', 
-          'line-cap': 'round',
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 14,
+          'icon-image': PEDESTRIAN_DOT_IMAGE_ID,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.42, 13, 0.54, 16, 0.72, 18, 0.86],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-rotation-alignment': 'viewport',
+          'icon-pitch-alignment': 'viewport',
           'visibility': 'visible'
         },
         paint: {
-          'line-color': coreColor,
-          'line-opacity': coreOpacity,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 13, 5, 16, 9]
+          'icon-opacity': coreOpacity
         }
       });
     } else {
       map.setLayoutProperty('safe-route-core', 'visibility', 'visible');
-      map.setPaintProperty('safe-route-core', 'line-color', coreColor);
-      map.setPaintProperty('safe-route-core', 'line-opacity', coreOpacity);
+      map.setPaintProperty('safe-route-core', 'icon-opacity', coreOpacity);
     }
+
     map.triggerRepaint();
   } catch (err) {
     console.error('Chyba při renderování trasy v RouteLayer:', err);

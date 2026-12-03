@@ -20,7 +20,14 @@ import { SafePassModal } from './SafePassModal';
 import { MapErrorBoundary, MapErrorFallback } from './MapErrorBoundary';
 import { renderRoute, normalizeRouteCoords, startRouteBreathing, stopRouteBreathing, scheduleRouteBreathing } from './map/RouteLayer';
 import { setupMapClickHandler } from './map/ClickHandler';
-import { PRAGUE_CENTER_LNG_LAT, VIBRANT_STREET_STYLE, ensureBaseStyleAndLayers, MAP_BACKGROUND_COLOR } from './map/MapCore';
+import {
+  PRAGUE_CENTER_LNG_LAT,
+  VIBRANT_STREET_STYLE,
+  RASTER_FALLBACK_STYLE,
+  ensureBaseStyleAndLayers,
+  updateCrossingsOverlayData,
+  MAP_BACKGROUND_COLOR
+} from './map/MapCore';
 import { getSafetyDataFusion } from '../lib/safetyDataFusion';
 
 export { MapErrorBoundary, MapErrorFallback };
@@ -501,12 +508,14 @@ export function Map(props: MapEngineProps) {
       initialCenter = [props.userLocation.lng, props.userLocation.lat];
     }
 
+    let hasFallenBackToRaster = false;
+
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
       style: VIBRANT_STREET_STYLE,
       center: initialCenter,
       zoom: 14,
-      maxZoom: 18.5,
+      maxZoom: 19,
       pitch: 0,
       bearing: 0,
       pitchWithRotate: true,
@@ -523,6 +532,7 @@ export function Map(props: MapEngineProps) {
     map.on('load', () => {
       map.resize();
       ensureBaseStyleAndLayers(map);
+      updateCrossingsOverlayData(map);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
@@ -536,6 +546,7 @@ export function Map(props: MapEngineProps) {
 
     map.on('style.load', () => {
       ensureBaseStyleAndLayers(map);
+      updateCrossingsOverlayData(map);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
@@ -551,10 +562,15 @@ export function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
     });
 
-    // Bezpečné ošetření chyb dlaždic bez rozpadu stylu
+    // Bezpečné ošetření chyb dlaždic / vektorového stylu s automatickým fallbackem
     map.on('error', (e: any) => {
       if (e?.error?.message?.includes('abort') || e?.status === 404) return;
       console.warn('SafePath: MapLibre tile/render warning:', e);
+      if (!hasFallenBackToRaster && !map.getStyle()) {
+        hasFallenBackToRaster = true;
+        map.setStyle(RASTER_FALLBACK_STYLE);
+        return;
+      }
       ensureBaseStyleAndLayers(map);
     });
 
@@ -772,6 +788,9 @@ export function Map(props: MapEngineProps) {
 
     const coordsToRender = (validCoords && validCoords.length >= 2) ? validCoords : [];
     renderRoute(map, coordsToRender, isRoutePending);
+    if (isMapLoaded) {
+      updateCrossingsOverlayData(map);
+    }
   }, [validCoords, isRoutePending, isMapLoaded]);
 
   // Automatické přizpůsobení pohledu na novou trasu s rozumným maxZoom a odsazením za postranním panelem

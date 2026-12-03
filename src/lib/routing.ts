@@ -3,6 +3,8 @@ import { SafetyFeature } from './opendata';
 import { mockSafetyZones } from '../data/mock-zones';
 import incidentsData from '../data/incidents.json';
 import * as turf from '@turf/turf';
+import polyline from '@mapbox/polyline';
+import { getAllBuildingPolygons, checkLineIntersectsBuildings } from '../data/prague-buildings';
 import {
   reconstructRouteMicroGeometry,
   validateChildSafetyConstraint,
@@ -117,6 +119,20 @@ export interface RouteResult {
   infoPoints?: RouteInfoPoint[];
 }
 
+/**
+ * Dočasné pozastavení výpočtu nejbezpečnější cesty:
+ * Při `true` vyhledává čistě nejrychlejší pěší trasu z OSRM bez jakýchkoliv obcházek,
+ * přechodových omezení, RÚIAN přichytávání či bezpečnostního skórování.
+ * Pro návrat k plnému bezpečnostnímu routingu stačí přepnout zpět na `false`.
+ */
+export const PAUSE_SAFE_ROUTING_FASTEST_ONLY = true;
+
+// Připravená podpora pro Valhalla pedestrian API (s preferencí chodníků a pěších zón)
+export const VALHALLA_PEDESTRIAN_URL = 'https://valhalla1.openstreetmap.de/route';
+export const USE_VALHALLA_PEDESTRIAN = false;
+const VALHALLA_TIMEOUT_MS = 1800;
+const SIDEWALK_OFFSET_METERS = 3.2;
+
 const ROUTE_FETCH_TIMEOUT_MS = 3500; // Zvýšeno na 3.5s pro spolehlivou odezvu OSRM po uliční síti bez falešných timeoutů
 const WAYPOINT_FETCH_TIMEOUT_MS = 1500; // 1.5s pro rychlé ověření mezilehlých bodů bez zbytečného prodlení
 const MAX_DETOUR_RATIO = 1.30; // Omezení zacházky: max 30 % oproti nejkratší trase (poskytuje prostor pro bezpečné obcházky přes světla)
@@ -175,7 +191,8 @@ async function fetchFootAlternatives(
   sLat: number,
   eLng: number,
   eLat: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  alternatives: boolean = true
 ): Promise<any[]> {
   if (signal?.aborted) {
     const err = new Error('Aborted');
@@ -183,14 +200,14 @@ async function fetchFootAlternatives(
     throw err;
   }
 
-  const cacheKey = `${sLng.toFixed(5)},${sLat.toFixed(5)}_${eLng.toFixed(5)},${eLat.toFixed(5)}`;
+  const cacheKey = `${sLng.toFixed(5)},${sLat.toFixed(5)}_${eLng.toFixed(5)},${eLat.toFixed(5)}_alt${alternatives ? 1 : 0}`;
   const cached = footAlternativesCache.get(cacheKey);
   if (cached && (Date.now() - cached.timestamp < ROUTE_CACHE_TTL_MS)) {
     return cached.data;
   }
 
   const coordStr = `${sLng.toFixed(6)},${sLat.toFixed(6)};${eLng.toFixed(6)},${eLat.toFixed(6)}`;
-  const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=true&steps=true&continue_straight=false`;
+  const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=${alternatives ? 'true' : 'false'}&steps=true&continue_straight=false`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), ROUTE_FETCH_TIMEOUT_MS);
@@ -266,6 +283,373 @@ async function fetchFootRouteWithWaypoint(
       signal.removeEventListener('abort', onAbort);
     }
   }
+}
+
+/**
+ * Zavolá Valhalla Pedestrian Routing API (preferuje chodníky, pěší zóny a přechody).
+ * Vrací pole tras v OSRM-kompatibilním formátu (geojson + legs/steps) pro jednotné zpracování.
+ */
+export async function fetchValhallaPedestrianRoute(
+  sLng: number,
+  sLat: number,
+  eLng: number,
+  eLat: number,
+  signal?: AbortSignal
+): Promise<any[]> {
+  if (signal?.aborted) {
+    return [];
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), VALHALLA_TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  try {
+    const response = await fetch(VALHALLA_PEDESTRIAN_URL, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        locations: [
+          { lat: sLat, lon: sLng, type: 'break' },
+          { lat: eLat, lon: eLng, type: 'break' }
+        ],
+        costing: 'pedestrian',
+        costing_options: {
+          pedestrian: {
+            walkway_factor: 0.65,
+            sidewalk_factor: 0.75,
+            alley_factor: 1.4,
+            driveway_factor: 2.0,
+            step_penalty: 10,
+            use_tracks: 0.5,
+            walking_speed: 5.1
+          }
+        },
+        directions_options: {
+          language: 'cs-CZ',
+          units: 'kilometers'
+        }
+      })
+    });
+
+    if (!response.ok) return [];
+    const data = await response.json();
+    const leg = data?.trip?.legs?.[0];
+    if (!leg || typeof leg.shape !== 'string') return [];
+
+    // Valhalla vrací 6místnou přesnost polyline
+    const decodedLatLng = polyline.decode(leg.shape, 6) as [number, number][];
+    if (decodedLatLng.length < 2) return [];
+
+    const fullCoordsLngLat = decodedLatLng.map(([lat, lng]) => [lng, lat] as [number, number]);
+    const maneuvers = Array.isArray(leg.maneuvers) ? leg.maneuvers : [];
+    const steps = maneuvers.map((m: any) => {
+      const beginIdx = Math.max(0, Number(m.begin_shape_index) || 0);
+      const endIdx = Math.min(fullCoordsLngLat.length - 1, Math.max(beginIdx + 1, Number(m.end_shape_index) || beginIdx + 1));
+      const stepCoords = fullCoordsLngLat.slice(beginIdx, endIdx + 1);
+      const streetName = Array.isArray(m.street_names) && m.street_names.length > 0 ? m.street_names[0] : '';
+      const isPedestrianWay = m.travel_type === 'footway' || m.type === 27 || m.type === 28;
+      return {
+        name: streetName,
+        distance: Math.round((Number(m.length) || 0) * 1000),
+        duration: Number(m.time) || 0,
+        geometry: {
+          type: 'LineString',
+          coordinates: stepCoords.length >= 2 ? stepCoords : [fullCoordsLngLat[beginIdx], fullCoordsLngLat[Math.min(beginIdx + 1, fullCoordsLngLat.length - 1)]]
+        },
+        intersections: isPedestrianWay ? [{ classes: ['footway'] }] : [],
+        maneuver: {
+          type: 'turn',
+          instruction: m.instruction
+        }
+      };
+    });
+
+    return [{
+      distance: Math.round((Number(data.trip.summary?.length) || 0) * 1000),
+      duration: Number(data.trip.summary?.time) || 0,
+      geometry: {
+        type: 'LineString',
+        coordinates: fullCoordsLngLat
+      },
+      legs: [{ steps }]
+    }];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeoutId);
+    if (signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
+/**
+ * Rozhodne, zda krok z OSRM/Valhally již vede po samostatné pěší cestě (chodník, stezka, schody, přechod).
+ */
+function isDedicatedFootwayStep(step: any): boolean {
+  if (!step) return false;
+
+  const classes: string[] = Array.isArray(step.intersections)
+    ? step.intersections.flatMap((inter: any) => Array.isArray(inter?.classes) ? inter.classes : [])
+    : [];
+
+  if (classes.some((c) => ['footway', 'pedestrian', 'path', 'steps', 'crossing'].includes(c))) {
+    return true;
+  }
+
+  const name = (step.name || '').trim();
+  const dist = Number(step.distance) || 0;
+  // Krátké nepojmenované spojky v OSRM bývají přechody, podchody či parkové stezky
+  if (!name && dist < 80) {
+    return true;
+  }
+
+  if (/chodník|pěší|stezka|schody|park|náměstí|podchod|lávka/i.test(name)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Zarovná uliční úseky trasy (tam, kde OSM nevede samostatný `footway` a OSRM vrací osu vozovky)
+ * plynule na stranu chodníku (~3,2 m od osy silnice) a naváže přes známé přechody v Praze,
+ * aniž by docházelo ke kolizím s budovami nebo bodcům v rozích.
+ */
+function alignRouteStepsToSidewalkAndCrossings(
+  rawRoute: any,
+  sLat: number,
+  sLng: number,
+  eLat: number,
+  eLng: number
+): [number, number][] {
+  const fallbackCoords: [number, number][] = (rawRoute?.geometry?.coordinates || []).map(
+    ([lng, lat]: [number, number]) => [lat, lng] as [number, number]
+  );
+
+  const steps: any[] = rawRoute?.legs?.flatMap((leg: any) => leg.steps || []) || [];
+  if (steps.length === 0) {
+    return fallbackCoords;
+  }
+
+  const refLat = Number.isFinite(sLat) ? sLat : 50.0755;
+  const latScale = 111320;
+  const lngScale = 111320 * Math.cos((refLat * Math.PI) / 180);
+  const toMeters = (lat: number, lng: number): [number, number] => [lng * lngScale, lat * latScale];
+  const fromMeters = (x: number, y: number): [number, number] => [y / latScale, x / lngScale];
+
+  const getSideOfSegment = (
+    a: [number, number],
+    b: [number, number],
+    target: [number, number]
+  ): { side: 1 | -1; perpDist: number } => {
+    const [ax, ay] = toMeters(a[0], a[1]);
+    const [bx, by] = toMeters(b[0], b[1]);
+    const [tx, ty] = toMeters(target[0], target[1]);
+    const vx = bx - ax;
+    const vy = by - ay;
+    const len = Math.hypot(vx, vy);
+    if (len < 0.5) return { side: 1, perpDist: 0 };
+    const cross = vx * (ty - ay) - vy * (tx - ax);
+    return {
+      side: cross >= 0 ? -1 : 1,
+      perpDist: Math.abs(cross) / len
+    };
+  };
+
+  const shiftPolylineClean = (coords: [number, number][], sideSign: 1 | -1, offsetMeters: number): [number, number][] => {
+    if (coords.length < 2) return coords;
+    const mPts = coords.map(([lat, lng]) => toMeters(lat, lng));
+    const shifted: [number, number][] = [];
+
+    for (let i = 0; i < mPts.length; i++) {
+      let n1x = 0, n1y = 0, hasN1 = false;
+      let n2x = 0, n2y = 0, hasN2 = false;
+
+      if (i > 0) {
+        const dx = mPts[i][0] - mPts[i - 1][0];
+        const dy = mPts[i][1] - mPts[i - 1][1];
+        const l = Math.hypot(dx, dy);
+        if (l > 0.2) {
+          n1x = (dy / l) * sideSign;
+          n1y = (-dx / l) * sideSign;
+          hasN1 = true;
+        }
+      }
+
+      if (i < mPts.length - 1) {
+        const dx = mPts[i + 1][0] - mPts[i][0];
+        const dy = mPts[i + 1][1] - mPts[i][1];
+        const l = Math.hypot(dx, dy);
+        if (l > 0.2) {
+          n2x = (dy / l) * sideSign;
+          n2y = (-dx / l) * sideSign;
+          hasN2 = true;
+        }
+      }
+
+      let nx = 0, ny = 0;
+      let miterScale = 1;
+      if (hasN1 && hasN2) {
+        const sx = n1x + n2x;
+        const sy = n1y + n2y;
+        const sl = Math.hypot(sx, sy);
+        if (sl > 0.15) {
+          nx = sx / sl;
+          ny = sy / sl;
+          const dot = Math.max(0.74, nx * n1x + ny * n1y);
+          miterScale = Math.min(1.35, 1 / dot);
+        } else {
+          nx = n2x;
+          ny = n2y;
+        }
+      } else if (hasN1) {
+        nx = n1x;
+        ny = n1y;
+      } else if (hasN2) {
+        nx = n2x;
+        ny = n2y;
+      }
+
+      const [lat, lng] = fromMeters(
+        mPts[i][0] + nx * offsetMeters * miterScale,
+        mPts[i][1] + ny * offsetMeters * miterScale
+      );
+      shifted.push([lat, lng]);
+    }
+
+    return shifted;
+  };
+
+  const stepCoordsList: [number, number][][] = steps.map((step) =>
+    (step?.geometry?.coordinates || []).map(([lng, lat]: [number, number]) => [lat, lng] as [number, number])
+  );
+
+  const eligibleFlags: boolean[] = steps.map((step, idx) =>
+    !isDedicatedFootwayStep(step) &&
+    (Number(step?.distance) || 0) >= 12 &&
+    stepCoordsList[idx].length >= 2
+  );
+
+  const firstEligibleIdx = eligibleFlags.findIndex(Boolean);
+  let lastEligibleIdx = -1;
+  for (let i = eligibleFlags.length - 1; i >= 0; i--) {
+    if (eligibleFlags[i]) {
+      lastEligibleIdx = i;
+      break;
+    }
+  }
+
+  const buildings = getAllBuildingPolygons();
+  const crossingIndex = getGlobalCrossingIndex();
+  const alignedSteps: [number, number][][] = [];
+  let prevSideSign: 1 | -1 = 1;
+
+  for (let i = 0; i < steps.length; i++) {
+    const rawStepCoords = stepCoordsList[i];
+    if (!eligibleFlags[i]) {
+      if (rawStepCoords.length > 0) {
+        alignedSteps.push(rawStepCoords);
+      }
+      continue;
+    }
+
+    let sideSign: 1 | -1 = prevSideSign;
+    let decided = false;
+
+    // 1. První uliční úsek: přimknout ke straně chodníku u bodu START
+    if (i === firstEligibleIdx) {
+      const info = getSideOfSegment(rawStepCoords[0], rawStepCoords[rawStepCoords.length - 1], [sLat, sLng]);
+      if (info.perpDist >= 2.0) {
+        sideSign = info.side;
+        decided = true;
+      }
+    }
+
+    // 2. Poslední uliční úsek: přimknout ke straně chodníku u bodu CÍL
+    if (!decided && i === lastEligibleIdx) {
+      const info = getSideOfSegment(rawStepCoords[0], rawStepCoords[rawStepCoords.length - 1], [eLat, eLng]);
+      if (info.perpDist >= 2.0) {
+        sideSign = info.side;
+        decided = true;
+      }
+    }
+
+    // 3. Střední úseky (nebo pokud je bod na ose): zvolit vnitřní chodník směrem k dalšímu odbočení
+    if (!decided) {
+      for (let j = i + 1; j < stepCoordsList.length; j++) {
+        const nextCoords = stepCoordsList[j];
+        if (nextCoords.length >= 2) {
+          const info = getSideOfSegment(
+            rawStepCoords[0],
+            rawStepCoords[rawStepCoords.length - 1],
+            nextCoords[nextCoords.length - 1]
+          );
+          if (info.perpDist >= 3.0) {
+            sideSign = info.side;
+            decided = true;
+            break;
+          }
+        }
+      }
+    }
+
+    prevSideSign = sideSign;
+
+    const shifted = shiftPolylineClean(rawStepCoords, sideSign, SIDEWALK_OFFSET_METERS);
+    const hitsBuilding = buildings.length > 0 && checkLineIntersectsBuildings(shifted, buildings);
+    alignedSteps.push(hitsBuilding ? rawStepCoords : shifted);
+  }
+
+  // Sloučení úseků a přirozené vedení přechodových úseků na rozích ulic
+  const merged: [number, number][] = [];
+  for (let i = 0; i < alignedSteps.length; i++) {
+    const seg = alignedSteps[i];
+    if (!seg || seg.length === 0) continue;
+
+    if (merged.length > 0) {
+      const prevPt = merged[merged.length - 1];
+      const nextPt = seg[0];
+      const gap = getDistance(prevPt[0], prevPt[1], nextPt[0], nextPt[1]);
+
+      if (gap >= 3.5 && gap <= 18) {
+        const midLat = (prevPt[0] + nextPt[0]) / 2;
+        const midLng = (prevPt[1] + nextPt[1]) / 2;
+        const match = crossingIndex.findNearest(midLat, midLng, 12, true);
+        if (match) {
+          const cPt: [number, number] = [match.crossing.lat, match.crossing.lng];
+          const devDist = getDistance(midLat, midLng, cPt[0], cPt[1]);
+          if (devDist <= 8) {
+            merged.push(cPt);
+          }
+        }
+      }
+    }
+
+    for (const pt of seg) {
+      if (merged.length === 0 || getDistance(merged[merged.length - 1][0], merged[merged.length - 1][1], pt[0], pt[1]) >= 0.8) {
+        merged.push(pt);
+      }
+    }
+  }
+
+  if (merged.length < 2) {
+    return fallbackCoords;
+  }
+
+  if (getDistance(sLat, sLng, merged[0][0], merged[0][1]) > 0.5) {
+    merged.unshift([sLat, sLng]);
+  }
+  if (getDistance(eLat, eLng, merged[merged.length - 1][0], merged[merged.length - 1][1]) > 0.5) {
+    merged.push([eLat, eLng]);
+  }
+
+  return merged;
 }
 
 interface EvaluatedCandidate {
@@ -462,10 +846,13 @@ function evaluateRoute(
   endPoint: [number, number],
   timeOfDay: number = isNight ? 21 : 12
 ): EvaluatedCandidate {
-  // 2. Přímé předání geometrie z pěšího routingu:
-  // Geometrie trasy předávaná do Leaflet <Polyline> MUSÍ být čisté, nezmutované pole [lat, lng] přímo z pěšího OSRM (profil foot)
-  const pathCoords: [number, number][] = rawRoute.geometry.coordinates.map(
-    ([lng, lat]: [number, number]) => [lat, lng] as [number, number]
+  // 2. Zarovnání uličních úseků na stranu chodníku a přechody (OSRM footway/path zůstává beze změny)
+  const pathCoords: [number, number][] = alignRouteStepsToSidewalkAndCrossings(
+    rawRoute,
+    startPoint[0],
+    startPoint[1],
+    endPoint[0],
+    endPoint[1]
   );
 
   // Detekce checkpointů (přechodů a semaforů) a validace bezpečnosti (bez mutace souřadnic)
@@ -1265,9 +1652,10 @@ export function getCachedRoute(
   endLng: number,
   activeMode?: string
 ): RouteCalculationResult | null {
+  const modeKey = PAUSE_SAFE_ROUTING_FASTEST_ONLY ? 'fastest_only' : (activeMode || 'default');
   const roundedStart = `${startLat.toFixed(4)},${startLng.toFixed(4)}`;
   const roundedEnd = `${endLat.toFixed(4)},${endLng.toFixed(4)}`;
-  const keyPrefix = `${roundedStart}->${roundedEnd}_${activeMode || 'default'}`;
+  const keyPrefix = `${roundedStart}->${roundedEnd}_${modeKey}`;
 
   for (const [k, v] of routeCache.entries()) {
     if (k.startsWith(keyPrefix)) {
@@ -1277,7 +1665,7 @@ export function getCachedRoute(
 
   // Blízkostní (fuzzy) vyhledávání do cca 25 metrů pro návrat na podobné body
   for (const [k, v] of routeCache.entries()) {
-    if (!k.includes(`_${activeMode || 'default'}_`)) continue;
+    if (!k.includes(`_${modeKey}_`)) continue;
     const parts = k.split('->');
     if (parts.length < 2) continue;
     const startParts = parts[0].split(',');
@@ -1299,6 +1687,101 @@ export function getCachedRoute(
   }
 
   return null;
+}
+
+/**
+ * Sestaví čistě nejrychlejší pěší trasu přímo ze surových dat OSRM bez bezpečnostních filtrů,
+ * obcházek, přichytávání k přechodům či penalizací.
+ */
+function buildFastestOnlyRouteResult(
+  rawFastest: any,
+  sLat: number,
+  sLng: number,
+  eLat: number,
+  eLng: number
+): RouteCalculationResult {
+  const geometry: [number, number][] = alignRouteStepsToSidewalkAndCrossings(
+    rawFastest,
+    sLat,
+    sLng,
+    eLat,
+    eLng
+  );
+
+  let distanceMeters = Math.round(Number(rawFastest?.distance) || 0);
+  if (distanceMeters <= 0 && geometry.length >= 2) {
+    let sum = 0;
+    for (let i = 1; i < geometry.length; i++) {
+      sum += getDistance(geometry[i - 1][0], geometry[i - 1][1], geometry[i][0], geometry[i][1]);
+    }
+    distanceMeters = Math.round(sum);
+  }
+
+  const rawDurationSec = Number(rawFastest?.duration) || 0;
+  const durationMinutes = rawDurationSec > 0
+    ? Math.max(1, Math.ceil(rawDurationSec / 60))
+    : getWalkingDurationMinutes(distanceMeters, FAST_WALK_SPEED_KMH);
+
+  const rawSteps = rawFastest?.legs?.flatMap((leg: any) => leg.steps || []) || [];
+  const segments: RouteSegment[] = rawSteps.length > 0
+    ? rawSteps.map((step: any) => ({
+        coordinates: (step.geometry?.coordinates || []).map(([lng, lat]: [number, number]) => [lat, lng] as [number, number]),
+        distance: Number(step.distance) || 0,
+        duration: Number(step.duration) || 0,
+        safetyScore: 100
+      })).filter((s: RouteSegment) => s.coordinates.length > 0)
+    : [{
+        coordinates: geometry,
+        distance: distanceMeters,
+        duration: durationMinutes * 60,
+        safetyScore: 100
+      }];
+
+  const routeA: RouteResult = {
+    id: 'routeA',
+    name: 'Nejrychlejší trasa',
+    description: 'Vyhledána čistě nejrychlejší pěší trasa bez ohledu na bezpečnostní kritéria a obcházky.',
+    distance: Number((distanceMeters / 1000).toFixed(2)),
+    duration: durationMinutes,
+    cameraCoverage: 0,
+    darkSegments: 0,
+    riskPoints: 0,
+    aiAdvice: 'Vyhledávání nejbezpečnější cesty je dočasně pozastaveno – trasa vede nejkratší a nejrychlejší cestou.',
+    totalDistance: distanceMeters,
+    totalDuration: durationMinutes * 60,
+    geometry,
+    segments,
+    metrics: {
+      durationMinutes,
+      cameraCoveragePercent: 0,
+      unlitSegmentsCount: 0,
+      uncontrolledCrossingsCount: 0,
+      mainRoadPercent: 0,
+      overallSafetyScore: 100,
+      camerasNearbyCount: 0,
+      hasSafeHaven: false,
+      parkIntersectionCount: 0,
+      riskSpotsCount: 0,
+      snappedCrossingsCount: 0,
+      childSafetyValid: true,
+      lightingCoveragePercent: 100,
+      collisionIntersectionsCount: 0,
+      schoolZonePercent: 0,
+      hasTskClosureConflict: false,
+      crimeZoneExposure: false
+    },
+    tags: ['[Nejrychlejší trasa]', '[Bezpečnostní výběr pozastaven]'],
+    snappedCrossings: [],
+    childSafetyValid: true,
+    lightingCoveragePercent: 100,
+    collisionIntersectionsCount: 0,
+    schoolZonePercent: 0,
+    hasTskClosureConflict: false,
+    navigationSteps: extractNavigationSteps(rawFastest),
+    infoPoints: []
+  };
+
+  return { routeA, routeB: null, routeC: null, fastestRoute: routeA };
 }
 
 export async function calculateSafeRoute(
@@ -1346,7 +1829,10 @@ export async function fetchOSRMRoute(
     return cached;
   }
 
-  const cacheKey = `${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}_${activeMode || 'default'}_${profiles.join(',')}_${timeOfDay}`;
+  const modeKey = PAUSE_SAFE_ROUTING_FASTEST_ONLY ? 'fastest_only' : (activeMode || 'default');
+  const cacheKey = PAUSE_SAFE_ROUTING_FASTEST_ONLY
+    ? `${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}_${modeKey}_raw_any`
+    : `${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}_${modeKey}_${profiles.join(',')}_${timeOfDay}`;
 
   if (routeCache.has(cacheKey)) {
     return routeCache.get(cacheKey)!;
@@ -1355,6 +1841,45 @@ export async function fetchOSRMRoute(
 
   if (![sLat, sLng, eLat, eLng].every(Number.isFinite)) {
     throw new Error('Neplatné souřadnice počátku nebo cíle.');
+  }
+
+  // Dočasně pozastavené vyhledávání nejbezpečnější cesty -> hledá výhradně nejrychlejší pěší trasu po chodnících a přechodech
+  if (PAUSE_SAFE_ROUTING_FASTEST_ONLY) {
+    let rawRoutes: any[] = [];
+    if (USE_VALHALLA_PEDESTRIAN) {
+      rawRoutes = await fetchValhallaPedestrianRoute(sLng, sLat, eLng, eLat, signal);
+    }
+    if (!rawRoutes || rawRoutes.length === 0) {
+      rawRoutes = await fetchFootAlternatives(sLng, sLat, eLng, eLat, signal, false);
+    }
+
+    if (signal?.aborted) {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+
+    if (!rawRoutes || rawRoutes.length === 0) {
+      throw new Error('Nelze nalézt pěší trasu po komunikacích. Zkuste body posunout blíže ke komunikaci.');
+    }
+
+    const rawFastest = rawRoutes.reduce((best: any, cur: any) => {
+      const curDur = Number(cur?.duration ?? Infinity);
+      const bestDur = Number(best?.duration ?? Infinity);
+      if (curDur < bestDur) return cur;
+      if (curDur === bestDur && Number(cur?.distance ?? Infinity) < Number(best?.distance ?? Infinity)) {
+        return cur;
+      }
+      return best;
+    }, rawRoutes[0]);
+
+    const fastestOnlyResult = buildFastestOnlyRouteResult(rawFastest, sLat, sLng, eLat, eLng);
+    if (routeCache.size >= MAX_ROUTE_CACHE_SIZE) {
+      const firstKey = routeCache.keys().next().value;
+      if (firstKey) routeCache.delete(firstKey);
+    }
+    routeCache.set(cacheKey, fastestOnlyResult);
+    return fastestOnlyResult;
   }
 
   // 1. RÚIAN First/Last Mile Snapping na uliční čáru chodníku (do 25 m, aby nedocházelo k přeskokům mezi bloky)
@@ -1379,8 +1904,14 @@ export async function fetchOSRMRoute(
   const isNight = timeOfDay >= 18 || timeOfDay <= 6;
   const isNightGirl = profiles.includes('night_girl');
 
-  // 3. Načtení základních pěších alternativ
-  const rawRoutes = await fetchFootAlternatives(routeSLng, routeSLat, routeELng, routeELat, signal);
+  // 3. Načtení základních pěších alternativ (Valhalla pedestrian pokud aktivní, jinak OSRM foot)
+  let rawRoutes: any[] = [];
+  if (USE_VALHALLA_PEDESTRIAN) {
+    rawRoutes = await fetchValhallaPedestrianRoute(routeSLng, routeSLat, routeELng, routeELat, signal);
+  }
+  if (!rawRoutes || rawRoutes.length === 0) {
+    rawRoutes = await fetchFootAlternatives(routeSLng, routeSLat, routeELng, routeELat, signal);
+  }
 
   if (signal?.aborted) {
     const err = new Error('Aborted');
