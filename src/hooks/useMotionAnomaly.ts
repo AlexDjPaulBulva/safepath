@@ -22,6 +22,7 @@ export interface MotionAnomalyState {
 
 export interface UseMotionAnomalyOptions {
   enabled?: boolean;
+  hasLiveChildLocation?: boolean;
   currentLocation?: { lat: number; lng: number } | null;
   activeMode?: 'parent' | 'night_girl' | 'child';
   isNight?: boolean;
@@ -38,6 +39,7 @@ const FALL_COUNTDOWN_SEC = 20; // 20 sekund na potvrzení "Jsem v pořádku"
 export function useMotionAnomaly(options: UseMotionAnomalyOptions = {}): MotionAnomalyState {
   const {
     enabled = true,
+    hasLiveChildLocation = false,
     currentLocation = null,
     activeMode = 'parent',
     isNight = false,
@@ -111,9 +113,13 @@ export function useMotionAnomaly(options: UseMotionAnomalyOptions = {}): MotionA
     return () => window.removeEventListener('devicemotion', handleMotion);
   }, [enabled, fallDetected, fallCountdown]);
 
-  // 2. SLEDOVÁNÍ RYCHLOSTI POHYBU (Běh / Úprk a Uváznutí)
+  // 2. SLEDOVÁNÍ RYCHLOSTI POHYBU (Běh / Úprk a Uváznutí – pouze při aktivní reálné GPS poloze dítěte)
   useEffect(() => {
-    if (!enabled || !currentLocation) return;
+    if (!enabled || !hasLiveChildLocation || !currentLocation) {
+      isStuckCandidateRef.current = false;
+      lastLocationRef.current = null;
+      return;
+    }
 
     const now = Date.now();
     let speedKmh = 0;
@@ -161,13 +167,14 @@ export function useMotionAnomaly(options: UseMotionAnomalyOptions = {}): MotionA
 
     const isUnmonitored = camerasNearby === 0;
     isStuckCandidateRef.current = speedKmh < STUCK_SPEED_THRESHOLD_KMH && isUnmonitored;
-  }, [currentLocation, enabled, activeMode, isNight, cameras]);
+  }, [currentLocation, enabled, hasLiveChildLocation, activeMode, isNight, cameras]);
 
   const isStuckCandidateRef = useRef<boolean>(false);
 
-  // Samostatný stabilní interval pro uváznutí na místě (přesně 1x za sekundu s cleanupem)
+  // Samostatný stabilní interval pro uváznutí na místě (přesně 1x za sekundu s cleanupem; neaktivní bez reálné GPS polohy)
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !hasLiveChildLocation || !currentLocation) {
+      isStuckCandidateRef.current = false;
       stuckTimerRef.current = 0;
       setStuckDurationSeconds(0);
       setIsStuckInDark(false);
@@ -191,7 +198,7 @@ export function useMotionAnomaly(options: UseMotionAnomalyOptions = {}): MotionA
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [enabled]);
+  }, [enabled, hasLiveChildLocation, Boolean(currentLocation)]);
 
   // 3. ODPOČET PÁDU (20 sekund s potvrzením "Jsem v pořádku")
   useEffect(() => {

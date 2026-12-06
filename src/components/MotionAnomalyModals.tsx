@@ -105,14 +105,14 @@ export function MotionAnomalyModals({
         )}
       </AnimatePresence>
 
-      {/* 3. UVÁZNUTÍ NA MÍSTĚ: Kontrolní dotaz po > 90 s v nehlídaném úseku */}
+      {/* 3. UVÁZNUTÍ NA MÍSTĚ: Kontrolní dotaz po > 90 s v nehlídaném úseku – bezpečně nad tlačítky SOS/GPS/Audio bez překryvu */}
       <AnimatePresence>
         {isStuckInDark && (
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
+            initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className="fixed left-1/2 -translate-x-1/2 md:left-[calc(50%+200px)] bottom-[calc(var(--bottom-sheet-height,9.5rem)+40px+env(safe-area-inset-bottom,0px))] md:bottom-6 z-[1050] bg-slate-900/95 border-2 border-indigo-500 rounded-2xl p-3 sm:p-4 shadow-2xl backdrop-blur-md max-w-md w-[calc(100vw-1.5rem)] md:max-w-sm lg:max-w-md text-slate-100 flex items-center justify-between gap-3"
+            exit={{ opacity: 0, y: 16 }}
+            className="fixed left-3 right-3 sm:left-auto sm:right-4 md:right-6 bottom-[calc(var(--bottom-sheet-height,9.5rem)+12rem+env(safe-area-inset-bottom,0px))] z-[1050] bg-slate-900/95 border-2 border-indigo-500 rounded-2xl p-3 sm:p-4 shadow-2xl backdrop-blur-md w-auto sm:w-[23rem] md:w-[24rem] text-slate-100 flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="text-2xl sm:text-3xl shrink-0">⏱️</span>

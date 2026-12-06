@@ -110,9 +110,9 @@ function ensurePedestrianDotImage(map: maplibregl.Map): void {
   }
 }
 
-// Výchozí hodnoty vrstev pěší trasy
-const DEFAULT_GLOW_OPACITY = 0.18;
-const DEFAULT_GLOW_BLUR = 1.5;
+// Výchozí hodnoty vrstev pěší trasy (bílý/světlý casing pod zelenými tečkami pro čitelnost i při oddálení)
+const DEFAULT_GLOW_OPACITY = 0.85;
+const DEFAULT_GLOW_BLUR = 1.0;
 const DEFAULT_CORE_OPACITY = 1.0;
 
 // Správa animační smyčky dýchání (pulse) pouze pro výpočty trasy trvající skutečně > 1000 ms
@@ -188,8 +188,8 @@ export function startRouteBreathing(map: maplibregl.Map) {
       const elapsed = performance.now() - breathingStartTime;
       const wave = (Math.sin((elapsed / 1000) * Math.PI * 1.33) + 1) / 2;
 
-      const currentGlowOpacity = 0.10 + wave * 0.20;
-      const currentGlowBlur = 1.0 + wave * 2.0;
+      const currentGlowOpacity = 0.35 + wave * 0.45;
+      const currentGlowBlur = 0.8 + wave * 1.5;
       const currentCoreOpacity = 0.65 + wave * 0.35;
 
       map.setPaintProperty('safe-route-glow', 'line-opacity', currentGlowOpacity);
@@ -298,10 +298,10 @@ export function renderRoute(
       source.setData(geojsonData);
     }
 
-    const glowOpacity = isPending ? 0.12 : DEFAULT_GLOW_OPACITY;
+    const glowOpacity = isPending ? 0.50 : DEFAULT_GLOW_OPACITY;
     const coreOpacity = isPending ? 0.72 : DEFAULT_CORE_OPACITY;
 
-    // 1. Jemný podkladový koridor pod pěšími tečkami (udržuje čitelnost i při oddálení)
+    // 1. Jemný bílý/světlý podklad (casing/halo) pod zelenými tečkami pro vysoký kontrast při oddálení na celou Prahu
     if (!map.getLayer('safe-route-glow')) {
       map.addLayer({
         id: 'safe-route-glow',
@@ -313,19 +313,20 @@ export function renderRoute(
           'visibility': 'visible'
         },
         paint: {
-          'line-color': '#10b981',
+          'line-color': '#ffffff',
           'line-opacity': glowOpacity,
           'line-blur': DEFAULT_GLOW_BLUR,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4, 13, 5, 16, 7]
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7.5, 12, 9, 14, 10.5, 16, 12, 18, 13.5]
         }
       });
     } else {
       map.setLayoutProperty('safe-route-glow', 'visibility', 'visible');
+      map.setPaintProperty('safe-route-glow', 'line-color', '#ffffff');
       map.setPaintProperty('safe-route-glow', 'line-opacity', glowOpacity);
       map.setPaintProperty('safe-route-glow', 'line-blur', DEFAULT_GLOW_BLUR);
     }
 
-    // 2. Pěší styl trasy: pravidelná tečkovaná/kuličková linie s bílým lemem (jako Google Maps pro chodce)
+    // 2. Pěší styl trasy: tečkovaná linie se škálováním velikosti i hustoty podle zoom úrovně
     const existingCore = map.getLayer('safe-route-core');
     if (existingCore && existingCore.type !== 'symbol') {
       map.removeLayer('safe-route-core');
@@ -338,9 +339,9 @@ export function renderRoute(
         source: 'safe-route-source',
         layout: {
           'symbol-placement': 'line',
-          'symbol-spacing': 14,
+          'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 10, 6, 12, 8, 14, 11, 16, 14, 18, 17],
           'icon-image': PEDESTRIAN_DOT_IMAGE_ID,
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.42, 13, 0.54, 16, 0.72, 18, 0.86],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.56, 12, 0.62, 14, 0.68, 16, 0.78, 18, 0.90],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'icon-rotation-alignment': 'viewport',

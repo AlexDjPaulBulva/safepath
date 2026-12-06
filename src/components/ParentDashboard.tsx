@@ -61,6 +61,8 @@ export function ParentDashboard({
   const activeMode = useAppStore((state) => state.activeMode);
   const setActiveMode = useAppStore((state) => state.setActiveMode);
   const pairedChildCode = useAppStore((state) => state.pairedChildCode);
+  const childSession = useAppStore((state) => state.childSession);
+  const storeChildLocation = useAppStore((state) => state.childLocation);
   const [isSafePassModalOpen, setIsSafePassModalOpen] = useState(false);
   const [showPwaTip, setShowPwaTip] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -624,9 +626,22 @@ export function ParentDashboard({
     safeStops
   });
 
+  const liveChildGpsLocation = React.useMemo(() => {
+    if (childSession && Number.isFinite(childSession.lat) && Number.isFinite(childSession.lng)) {
+      return { lat: childSession.lat, lng: childSession.lng };
+    }
+    if (storeChildLocation && Number.isFinite(storeChildLocation.lat) && Number.isFinite(storeChildLocation.lng)) {
+      return { lat: storeChildLocation.lat, lng: storeChildLocation.lng };
+    }
+    return null;
+  }, [childSession, storeChildLocation]);
+
+  const hasLiveChildLocation = Boolean(liveChildGpsLocation);
+
   const motionAnomaly = useMotionAnomaly({
     enabled: true,
-    currentLocation: simulatedLocation,
+    hasLiveChildLocation,
+    currentLocation: liveChildGpsLocation ?? (isSimulating ? simulatedLocation : null),
     activeMode: activeMode as any,
     isNight: timeOfDay >= 18 || timeOfDay <= 6,
     cameras: osmCameras

@@ -144,8 +144,36 @@ function findFirstExistingLayerId(map: maplibregl.Map, candidates: string[]): st
   return undefined;
 }
 
+const CZECH_LABEL_TEXT_FIELD: maplibregl.ExpressionSpecification = [
+  'coalesce',
+  ['get', 'name:cs'],
+  ['get', 'name']
+];
+
+/**
+ * Nastaví u všech textových symbol vrstev vektorového stylu prioritu českých názvů
+ * (např. „Praha / Staré Město / Nové Město“ místo anglického `name_en`).
+ */
+function applyCzechMapLabels(map: maplibregl.Map): void {
+  const layers = map.getStyle()?.layers || [];
+  for (const layer of layers) {
+    if (layer.type !== 'symbol') continue;
+    if (layer.id.includes('shield')) continue;
+    const textField = (layer.layout as Record<string, unknown> | undefined)?.['text-field'];
+    if (!textField) continue;
+    if (JSON.stringify(textField).includes('name')) {
+      try {
+        map.setLayoutProperty(layer.id, 'text-field', CZECH_LABEL_TEXT_FIELD);
+      } catch {
+        // Ignorovat při změně stylu
+      }
+    }
+  }
+}
+
 /**
  * Vylepší vektorový styl OpenFreeMap Bright při přiblížení (zoom >= 15.5 / 16):
+ * - upřednostní české popisky (`name:cs` -> `name`),
  * - vozovky mají tmavší asfaltově šedou barvu s tenkým tmavším obrysem (obrubníkem),
  * - chodníky a pěší zóny (footway, pedestrian, path) jsou jasně čitelné světlé pruhy podél budov,
  * - přechody pro chodce jsou zvýrazněné.
@@ -156,6 +184,7 @@ function applyPedestrianRoadAndSidewalkStyling(map: maplibregl.Map): void {
     return;
   }
 
+  applyCzechMapLabels(map);
   ensureZebraCrossingIcon(map);
 
   const routeAnchorId = findFirstExistingLayerId(map, [
