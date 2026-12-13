@@ -90,8 +90,6 @@ select,
 .maplibregl-map,
 .maplibregl-canvas-container,
 .leaflet-container {
-  transform: translate3d(0, 0, 0);
-  will-change: transform;
   pointer-events: auto !important;
   background-color: #f8f4f0 !important;
 }

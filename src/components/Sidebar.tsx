@@ -3,6 +3,7 @@ import polyline from '@mapbox/polyline';
 import { AddressSearchInput } from './AddressSearchInput';
 import { SafeHavenFeature } from '../lib/opendata';
 import { RouteResult, PAUSE_SAFE_ROUTING_FASTEST_ONLY } from '../lib/routing';
+import { TransitRouteResult } from '../lib/transitRouting';
 import { SafetyReveal } from '../types/safety';
 import { PrivacyModal } from './PrivacyModal';
 import { terminateChildNavigation, dispatchRouteToChild } from '../lib/liveSync';
@@ -45,6 +46,9 @@ interface SidebarProps {
   routingError?: string | null;
   userLocation?: { lat: number; lng: number; accuracy: number } | null;
   onRecenterGps?: () => void;
+  travelMode?: 'walk' | 'transit';
+  onChangeTravelMode?: (mode: 'walk' | 'transit') => void;
+  transitRoute?: TransitRouteResult | null;
 }
 
 export const RouteSafetyBenefits = React.memo(function RouteSafetyBenefits() {
@@ -322,7 +326,8 @@ export const Sidebar = React.memo(function Sidebar({
   fastestRoute = null, showFastestRoute = false, onToggleFastestRoute,
   isSimulating = false, onToggleSimulation, activeProfiles = ['parent'], activeMode, onMetricHover,
   isRoutingLoading = false, routingError = null,
-  userLocation = null, onRecenterGps, onRouteCalculated
+  userLocation = null, onRecenterGps, onRouteCalculated,
+  travelMode = 'walk', onChangeTravelMode, transitRoute = null
 }: SidebarProps) {
   const handleSelectStartCoords = onSelectStartCoords || onSelectStart;
   const handleSelectEndCoords = onSelectEndCoords || onSelectEnd;
@@ -524,7 +529,11 @@ export const Sidebar = React.memo(function Sidebar({
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
               <span className="text-xs font-black text-white">SafePath</span>
-              {routeA && (
+              {travelMode === 'transit' && transitRoute && !transitRoute.isShortWalkFaster ? (
+                <span className="text-xs font-bold text-blue-400 truncate">
+                  🚋 {transitRoute.totalMinutes} min • {transitRoute.totalDistanceKm.toFixed(2)} km
+                </span>
+              ) : routeA && (
                 <span className="text-xs font-bold text-emerald-400 truncate">
                   ⏱️ {routeA.duration} min • {routeA.distance.toFixed(2)} km
                 </span>
@@ -594,6 +603,32 @@ export const Sidebar = React.memo(function Sidebar({
               <span className="text-xs font-semibold text-slate-200 truncate flex-1">
                 {endPointName || 'Zvolte cíl cesty...'}
               </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => onChangeTravelMode?.('walk')}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                  travelMode !== 'transit'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-800/90 text-slate-300 border border-slate-700'
+                }`}
+              >
+                <span>🚶</span>
+                <span>Pěšky</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTravelMode?.('transit')}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                  travelMode === 'transit'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'bg-slate-800/90 text-slate-300 border border-slate-700'
+                }`}
+              >
+                <span>🚋</span>
+                <span>MHD + pěšky</span>
+              </button>
             </div>
           </div>
         </div>
@@ -690,6 +725,33 @@ export const Sidebar = React.memo(function Sidebar({
               onSelect={onSelectEnd}
               iconColor="text-blue-400"
             />
+            {/* Dvoutlačítkový přepínač režimu dopravy: Pěšky vs. MHD + pěšky */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-800/95 border border-slate-700/80" role="group" aria-label="Režim dopravy">
+              <button
+                type="button"
+                onClick={() => onChangeTravelMode?.('walk')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  travelMode !== 'transit'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                }`}
+              >
+                <span>🚶</span>
+                <span>Pěšky</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTravelMode?.('transit')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  travelMode === 'transit'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                }`}
+              >
+                <span>🚋</span>
+                <span>MHD + pěšky</span>
+              </button>
+            </div>
           </div>
 
           {/* Samostatně scrollovatelný obsah */}
@@ -710,6 +772,115 @@ export const Sidebar = React.memo(function Sidebar({
                   <div className="h-3 bg-slate-700/50 rounded w-2/3"></div>
                 </div>
               </div>
+            ) : travelMode === 'transit' && transitRoute ? (
+              <>
+                {transitRoute.isShortWalkFaster ? (
+                  <div className="p-3.5 rounded-xl bg-amber-950/60 border border-amber-500/60 text-amber-200 text-xs leading-relaxed shadow-md">
+                    <div className="font-bold text-amber-300 mb-1 flex items-center gap-1.5">
+                      <span>🚶</span>
+                      <span>Pěší cesta je rychlejší než MHD</span>
+                    </div>
+                    <p className="text-slate-200">{transitRoute.shortWalkNotice}</p>
+                  </div>
+                ) : (
+                  <div className="w-full text-left p-4 rounded-xl border border-blue-500/80 bg-blue-950/25 shadow-[0_0_20px_rgba(37,99,235,0.14)] mb-3 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h4 className="text-base font-bold text-blue-300 flex items-center gap-2">
+                          <span>🚋</span>
+                          <span>MHD + pěšky ({transitRoute.lineLabel})</span>
+                        </h4>
+                        <p className="text-[11px] text-slate-300 mt-0.5">
+                          Kombinovaná trasa s důrazem na bezpečné zastávky a osvětlené chodníky
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-lg font-black text-white leading-none">{transitRoute.totalMinutes} min</div>
+                        <div className="text-[11px] text-slate-300 font-medium mt-0.5">{transitRoute.totalDistanceKm.toFixed(2)} km</div>
+                      </div>
+                    </div>
+
+                    {/* Přehledný jednořádkový souhrn úseků */}
+                    <div className="p-2.5 rounded-lg bg-slate-900/90 border border-blue-500/35 text-xs font-bold text-blue-100 leading-snug">
+                      {transitRoute.summaryLine}
+                    </div>
+
+                    {/* Detail 3 úseků */}
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2 bg-slate-900/80 px-3 py-2 rounded-lg border border-emerald-500/30">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span className="shrink-0">🟢</span>
+                          <span className="text-slate-200 font-semibold leading-snug">
+                            Pěšky → Nástup: <b className="text-white">{transitRoute.boardStop.name}</b>
+                          </span>
+                        </div>
+                        <span className="text-emerald-400 font-bold shrink-0">
+                          {transitRoute.walk1Minutes} min ({transitRoute.walk1Meters} m)
+                        </span>
+                      </div>
+
+                      <div className="flex items-start justify-between gap-2 bg-slate-900/80 px-3 py-2 rounded-lg border border-blue-500/40">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span className="shrink-0">🚋</span>
+                          <span className="text-slate-200 font-semibold leading-snug">
+                            {transitRoute.lineLabel} → Výstup: <b className="text-white">{transitRoute.alightStop.name}</b>
+                          </span>
+                        </div>
+                        <span className="text-blue-300 font-bold shrink-0">
+                          {transitRoute.rideMinutes} min (+{transitRoute.waitMinutes}m ček.)
+                        </span>
+                      </div>
+
+                      <div className="flex items-start justify-between gap-2 bg-slate-900/80 px-3 py-2 rounded-lg border border-emerald-500/30">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span className="shrink-0">🟢</span>
+                          <span className="text-slate-200 font-semibold leading-snug">
+                            Pěšky ze zastávky do cíle
+                          </span>
+                        </div>
+                        <span className="text-emerald-400 font-bold shrink-0">
+                          {transitRoute.walk2Minutes} min ({transitRoute.walk2Meters} m)
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Bezpečnost a kamery na zastávkách */}
+                    <div className="p-2.5 rounded-lg bg-slate-900/85 border border-sky-500/35 text-[11px] space-y-1">
+                      <div className="font-bold text-sky-300 flex items-center gap-1.5">
+                        <span>📹</span>
+                        <span>{transitRoute.stopsCameraSummary}</span>
+                      </div>
+                      <div className="text-slate-300">
+                        • <b>{transitRoute.boardStop.name}:</b> {transitRoute.boardStop.safetyNote}
+                      </div>
+                      <div className="text-slate-300">
+                        • <b>{transitRoute.alightStop.name}:</b> {transitRoute.alightStop.safetyNote}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {transitRoute.isShortWalkFaster && routeA && (
+                  <RouteCard
+                    route={routeA}
+                    onMetricHover={onMetricHover}
+                    onRouteCalculated={onRouteCalculated}
+                    onFocusFeature={handleFocusFeature}
+                  />
+                )}
+                {routeA && (
+                  <div className="mb-3 space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleDispatchRouteToChild}
+                      disabled={isDispatching}
+                      className="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-3.5 px-4 rounded-xl text-sm transition-all shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 active:scale-[0.98] border border-emerald-400"
+                    >
+                      <span className="text-base">{isDispatching ? '⏳' : (routeDispatched ? '✅' : '📲')}</span>
+                      <span>{isDispatching ? 'Odesílám trasu...' : '📲 Odeslat trasu dítěti'}</span>
+                    </button>
+                  </div>
+                )}
+              </>
             ) : routeA ? (
               <>
                 {/* 3. Karta trasy sjednocená do "🛡️ Doporučená bezpečná trasa" bez duplicit */}

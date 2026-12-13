@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 
 export interface CompassHeadingOptions {
+  enabled?: boolean;
   gpsHeading?: number | null;
   speed?: number | null; // v m/s
   accuracy?: number | null; // v metrech
@@ -22,6 +23,7 @@ export interface CompassHeadingResult {
  */
 export function useCompassHeading(options: CompassHeadingOptions = {}): CompassHeadingResult {
   const {
+    enabled = true,
     gpsHeading,
     speed,
     accuracy,
@@ -34,11 +36,16 @@ export function useCompassHeading(options: CompassHeadingOptions = {}): CompassH
   const currentHeadingRef = useRef<number | null>(null);
   const lastWalkingHeadingRef = useRef<number | null>(null);
 
-  // Hardwarový digitální kompas (počáteční záložní čtení)
+  // Hardwarový digitální kompas (naslouchá pouze pokud je Course-Up aktivní a s throttlingem)
   const [deviceCompass, setDeviceCompass] = useState<number | null>(null);
+  const lastCompassTimeRef = useRef<number>(0);
 
   useEffect(() => {
+    if (!enabled) return;
+
     const handleOrientation = (e: DeviceOrientationEvent) => {
+      const now = performance.now();
+      if (now - lastCompassTimeRef.current < 400) return;
       let compass: number | null = null;
       if (typeof (e as any).webkitCompassHeading === 'number') {
         compass = (e as any).webkitCompassHeading;
@@ -46,7 +53,9 @@ export function useCompassHeading(options: CompassHeadingOptions = {}): CompassH
         compass = (360 - e.alpha) % 360;
       }
       if (compass !== null && !isNaN(compass)) {
-        setDeviceCompass(Math.round(compass));
+        const rounded = Math.round(compass);
+        lastCompassTimeRef.current = now;
+        setDeviceCompass((prev) => (prev !== null && Math.abs(prev - rounded) < 5 ? prev : rounded));
       }
     };
 
@@ -61,7 +70,7 @@ export function useCompassHeading(options: CompassHeadingOptions = {}): CompassH
         window.removeEventListener('deviceorientationabsolute' as any, handleOrientation, true);
       }
     };
-  }, []);
+  }, [enabled]);
 
   // Vyhodnocení reálného pohybu: rychlost musí být striktně > 0.5 m/s a signál nesmí být slabý (> 30 m accuracy)
   const isWeakSignal = typeof accuracy === 'number' && accuracy > 30;

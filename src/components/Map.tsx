@@ -8,6 +8,7 @@ import staticSafetyData from '../data/pragueStaticSafety.json';
 import { useAppStore } from '../store/useAppStore';
 import { subscribeToChildSession, ChildSessionData } from '../lib/liveSync';
 import { RouteResult, getPointAlongRoute } from '../lib/routing';
+import { TransitRouteResult } from '../lib/transitRouting';
 import { SafetyFeature, SafeHavenFeature } from '../lib/opendata';
 import { OSMSurveillanceFeature } from '../lib/osm-surveillance-harvester';
 import { SafetyPoint, getSafetyPointsAlongRoute, buildSafetyPointsCollection, isPointNearRoute } from '../lib/safetyPoints';
@@ -19,12 +20,12 @@ import { SafePassModal } from './SafePassModal';
 import { MapErrorBoundary, MapErrorFallback } from './MapErrorBoundary';
 import {
   renderRoute,
+  renderMultiWalkRoutes,
+  renderTransitRouteOverlay,
+  clearTransitRouteOverlay,
   normalizeRouteCoords,
-  startRouteBreathing,
   stopRouteBreathing,
   scheduleRouteBreathing,
-  PEDESTRIAN_DOT_IMAGE_ID,
-  ensurePedestrianDotImage,
   ensureRouteVisibilityAndIcons,
   resetRouteRenderCache
 } from './map/RouteLayer';
@@ -34,6 +35,7 @@ import {
   VIBRANT_STREET_STYLE,
   RASTER_FALLBACK_STYLE,
   MAP_ATTRIBUTION_OPTIONS,
+  OPTIMAL_MAP_MAX_ZOOM,
   HAZARDS_LAYER_ID,
   CORRIDOR_POINTS_LAYER_ID,
   LIVE_ENTITIES_LAYER_ID,
@@ -69,6 +71,8 @@ export interface MapEngineProps {
   routeC?: RouteResult | null;
   fastestRoute?: RouteResult | null;
   showFastestRoute?: boolean;
+  travelMode?: 'walk' | 'transit';
+  transitRoute?: TransitRouteResult | null;
   selectedRoute?: 'A' | 'B' | 'C';
   startPoint?: { lat: number; lng: number; name?: string } | null;
   endPoint?: { lat: number; lng: number; name?: string } | null;
@@ -182,6 +186,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
   const [isCourseUp, setIsCourseUp] = useState(false);
+  const fpsBadgeRef = useRef<HTMLDivElement | null>(null);
   const lastFittedRouteIdRef = useRef<string | null>(null);
   const userInteractedRef = useRef<boolean>(false);
 
@@ -196,6 +201,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const corridorFeaturesRef = useRef<CorridorFeatureItem[]>([]);
   const corridorGeoFeaturesRef = useRef<Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }>>([]);
   const liveEntitiesRef = useRef<LiveEntityPoint[]>([]);
+  const transitOverlayRef = useRef<{ travelMode?: 'walk' | 'transit'; transitRoute?: TransitRouteResult | null }>({});
   const activeHazardPopupRef = useRef<maplibregl.Popup | null>(null);
   const validCoordsRef = useRef<[number, number][]>([]);
   const clearCorridorElements = () => {
@@ -403,76 +409,42 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     }
   }, [lastSpokenText]);
 
-  // Vyhlazení azimutu pro rotaci navigačního puku a mapy
+  // Vyhlazení azimutu pro rotaci mapy aktivní pouze při Course-Up režimu (šetří CPU i re-rendery)
   const { heading: effectiveHeading } = useCompassHeading({
+    enabled: isCourseUp,
     gpsHeading: currentNavPosition?.heading ?? props.userLocation?.heading,
     speed: currentNavPosition?.speed ?? props.userLocation?.speed,
     accuracy: currentNavPosition?.accuracy ?? props.userLocation?.accuracy,
     minWalkingSpeedMps: 0.5
   });
 
-  // Pomocná funkce pro 3D budovy (pokud styl obsahuje vektorové podklady)
-  const add3DBuildingsLayer = (map: maplibregl.Map) => {
-    if (!map.getStyle() || map.getLayer('3d-buildings')) return;
+  // Lehký DEV ukazatel FPS aktualizovaný přímo přes DOM ref bez jakýchkoli React re-renderů
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    let rafId = 0;
+    let frameCount = 0;
+    let lastTime = performance.now();
 
-    const style = map.getStyle();
-    if (!style) return;
-
-    const sources = style.sources || {};
-    const vectorSourceId = Object.keys(sources).find(
-      (key) => (sources[key] as any).type === 'vector'
-    );
-    if (!vectorSourceId) return;
-
-    const layers = style.layers || [];
-    let labelLayerId: string | undefined;
-    for (const layer of layers) {
-      if (layer.type === 'symbol' && (layer.layout as any)?.['text-field']) {
-        labelLayerId = layer.id;
-        break;
+    const tick = (now: number) => {
+      frameCount++;
+      const elapsed = now - lastTime;
+      if (elapsed >= 500) {
+        const fps = Math.round((frameCount * 1000) / elapsed);
+        if (fpsBadgeRef.current) {
+          fpsBadgeRef.current.textContent = `${fps} FPS`;
+          fpsBadgeRef.current.style.color = fps >= 50 ? '#34d399' : (fps >= 30 ? '#fbbf24' : '#f87171');
+        }
+        frameCount = 0;
+        lastTime = now;
       }
-    }
+      rafId = requestAnimationFrame(tick);
+    };
 
-    try {
-      map.addLayer(
-        {
-          id: '3d-buildings',
-          source: vectorSourceId,
-          'source-layer': 'building',
-          type: 'fill-extrusion',
-          minzoom: 14,
-          paint: {
-            'fill-extrusion-color': [
-              'interpolate',
-              ['linear'],
-              ['get', 'render_height'],
-              0, '#1e293b',
-              30, '#0f172a',
-              60, '#090d16'
-            ],
-            'fill-extrusion-height': [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              14, 0,
-              14.05, ['coalesce', ['get', 'render_height'], ['*', ['get', 'levels'], 3.2], 8]
-            ],
-            'fill-extrusion-base': [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              14, 0,
-              14.05, ['coalesce', ['get', 'render_min_height'], ['*', ['get', 'min_level'], 3.2], 0]
-            ],
-            'fill-extrusion-opacity': 0.75
-          }
-        },
-        labelLayerId
-      );
-    } catch (err) {
-      console.warn('SafePath: Nepodařilo se přidat vrstvu 3D budov:', err);
-    }
-  };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Pomocná funkce pro zaručené vykreslení vrstvy nejrychlejší alternativní trasy
   const drawFastestRoute = (map: maplibregl.Map) => {
@@ -546,7 +518,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       style: VIBRANT_STREET_STYLE,
       center: initialCenter,
       zoom: 14,
-      maxZoom: 19,
+      maxZoom: OPTIMAL_MAP_MAX_ZOOM,
       pitch: 0,
       bearing: 0,
       touchZoomRotate: true,
@@ -625,11 +597,26 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
-      const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
-        ? validCoordsRef.current
-        : (props.routeA?.geometry || activeRoute?.geometry || []);
-      if (coords && coords.length >= 2) {
-        renderRoute(map, coords);
+      const tOverlay = transitOverlayRef.current;
+      if (tOverlay.travelMode === 'transit' && tOverlay.transitRoute && !tOverlay.transitRoute.isShortWalkFaster && tOverlay.transitRoute.transitCoords.length >= 2) {
+        renderMultiWalkRoutes(map, [tOverlay.transitRoute.walk1Coords, tOverlay.transitRoute.walk2Coords]);
+        renderTransitRouteOverlay(
+          map,
+          tOverlay.transitRoute.transitCoords,
+          [
+            { lng: tOverlay.transitRoute.boardStop.lng, lat: tOverlay.transitRoute.boardStop.lat, label: `Nástup: ${tOverlay.transitRoute.boardStop.name}`, kind: 'board' },
+            { lng: tOverlay.transitRoute.alightStop.lng, lat: tOverlay.transitRoute.alightStop.lat, label: `Výstup: ${tOverlay.transitRoute.alightStop.name}`, kind: 'alight' }
+          ],
+          tOverlay.transitRoute.lineColor
+        );
+      } else {
+        clearTransitRouteOverlay(map);
+        const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
+          ? validCoordsRef.current
+          : (props.routeA?.geometry || activeRoute?.geometry || []);
+        if (coords && coords.length >= 2) {
+          renderRoute(map, coords);
+        }
       }
       setIsMapLoaded(true);
     });
@@ -643,11 +630,26 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
-      const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
-        ? validCoordsRef.current
-        : (props.routeA?.geometry || activeRoute?.geometry || []);
-      if (coords && coords.length >= 2) {
-        renderRoute(map, coords);
+      const tOverlay = transitOverlayRef.current;
+      if (tOverlay.travelMode === 'transit' && tOverlay.transitRoute && !tOverlay.transitRoute.isShortWalkFaster && tOverlay.transitRoute.transitCoords.length >= 2) {
+        renderMultiWalkRoutes(map, [tOverlay.transitRoute.walk1Coords, tOverlay.transitRoute.walk2Coords]);
+        renderTransitRouteOverlay(
+          map,
+          tOverlay.transitRoute.transitCoords,
+          [
+            { lng: tOverlay.transitRoute.boardStop.lng, lat: tOverlay.transitRoute.boardStop.lat, label: `Nástup: ${tOverlay.transitRoute.boardStop.name}`, kind: 'board' },
+            { lng: tOverlay.transitRoute.alightStop.lng, lat: tOverlay.transitRoute.alightStop.lat, label: `Výstup: ${tOverlay.transitRoute.alightStop.name}`, kind: 'alight' }
+          ],
+          tOverlay.transitRoute.lineColor
+        );
+      } else {
+        clearTransitRouteOverlay(map);
+        const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
+          ? validCoordsRef.current
+          : (props.routeA?.geometry || activeRoute?.geometry || []);
+        if (coords && coords.length >= 2) {
+          renderRoute(map, coords);
+        }
       }
     });
 
@@ -658,14 +660,10 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       }
     });
 
-    // Zotavení vlastních canvas ikon (pěší tečky, zebry, červené vykřičníky), pokud je MapLibre vyžádá po reloadu stylu/atlasu
+    // Zotavení vlastních canvas ikon (zebry, červené vykřičníky, kamery/přechody), pokud je MapLibre vyžádá po reloadu stylu
     map.on('styleimagemissing', (e: any) => {
       const missingId = e?.id;
-      if (!missingId) return;
-      if (missingId === PEDESTRIAN_DOT_IMAGE_ID) {
-        ensurePedestrianDotImage(map);
-        map.triggerRepaint();
-      } else {
+      if (missingId) {
         restoreMissingMapCoreImage(map, missingId);
       }
     });
@@ -888,16 +886,60 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     };
   }, [props.isRoutingLoading, props.requestId]);
 
-  // 2. Synchronní vykreslení trasy WebGL vrstvou při jakékoliv změně validCoords nebo loading stavu
-  // Běží synchronně v useLayoutEffect ve stejném renderovacím cyklu jako markery a statistiky v bočním panelu
+  // 2. Synchronní vykreslení pěší nebo kombinované trasy MHD + pěšky WebGL vrstvami
+  const isMultiLegTransit = Boolean(
+    props.travelMode === 'transit' &&
+    props.transitRoute &&
+    !props.transitRoute.isShortWalkFaster &&
+    props.transitRoute.transitCoords.length >= 2
+  );
+
+  transitOverlayRef.current = {
+    travelMode: props.travelMode,
+    transitRoute: props.transitRoute
+  };
+
   useLayoutEffect(() => {
     validCoordsRef.current = validCoords;
     const map = mapRef.current;
     if (!map) return;
 
+    if (isMultiLegTransit && props.transitRoute) {
+      const w1 = normalizeRouteCoords(props.transitRoute.walk1Coords || []);
+      const w2 = normalizeRouteCoords(props.transitRoute.walk2Coords || []);
+      if (props.startPoint && w1.length >= 1) {
+        w1[0] = [props.startPoint.lng, props.startPoint.lat];
+      }
+      if (props.endPoint && w2.length >= 1) {
+        w2[w2.length - 1] = [props.endPoint.lng, props.endPoint.lat];
+      }
+      renderMultiWalkRoutes(map, [w1, w2], isRoutePending);
+      renderTransitRouteOverlay(
+        map,
+        props.transitRoute.transitCoords,
+        [
+          {
+            lng: props.transitRoute.boardStop.lng,
+            lat: props.transitRoute.boardStop.lat,
+            label: `Nástup: ${props.transitRoute.boardStop.name}`,
+            kind: 'board'
+          },
+          {
+            lng: props.transitRoute.alightStop.lng,
+            lat: props.transitRoute.alightStop.lat,
+            label: `Výstup: ${props.transitRoute.alightStop.name}`,
+            kind: 'alight'
+          }
+        ],
+        props.transitRoute.lineColor
+      );
+      return;
+    }
+
+    clearTransitRouteOverlay(map);
     const coordsToRender = (validCoords && validCoords.length >= 2) ? validCoords : [];
     renderRoute(map, coordsToRender, isRoutePending);
-  }, [validCoords, isRoutePending, isMapLoaded]);
+  }, [validCoords, isRoutePending, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng]);
 
   // Chytré automatické přizpůsobení pohledu na každou novou trasu (~60–75 % viditelné plochy mapy)
   useEffect(() => {
@@ -909,7 +951,10 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       return;
     }
 
-    const routeSignature = `${validCoords[0].join(',')}-${validCoords[validCoords.length - 1].join(',')}-${validCoords.length}`;
+    const transitKey = isMultiLegTransit && props.transitRoute
+      ? `${props.transitRoute.boardStop.id}->${props.transitRoute.alightStop.id}`
+      : 'walk';
+    const routeSignature = `${transitKey}:${validCoords[0].join(',')}-${validCoords[validCoords.length - 1].join(',')}-${validCoords.length}`;
     if (lastFittedRouteIdRef.current === routeSignature) return;
     lastFittedRouteIdRef.current = routeSignature;
 
@@ -922,6 +967,11 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     // Sestavení ohraničujícího obdélníku zahrnujícího celou trasu i markery • START a • CÍL
     const bounds = new maplibregl.LngLatBounds();
     validCoords.forEach((c) => bounds.extend(c));
+    if (isMultiLegTransit && props.transitRoute) {
+      normalizeRouteCoords(props.transitRoute.walk1Coords).forEach((c) => bounds.extend(c));
+      normalizeRouteCoords(props.transitRoute.transitCoords).forEach((c) => bounds.extend(c));
+      normalizeRouteCoords(props.transitRoute.walk2Coords).forEach((c) => bounds.extend(c));
+    }
     if (props.startPoint) {
       bounds.extend([props.startPoint.lng, props.startPoint.lat]);
     }
@@ -956,7 +1006,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       maxZoom: 16.5,
       duration: 550
     });
-  }, [validCoords, isMapLoaded, props.startPoint, props.endPoint]);
+  }, [validCoords, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint, props.endPoint]);
 
   // Synchronizace viditelnosti vrstvy červených vykřičníků (incidenty a kolizní místa)
   useEffect(() => {
@@ -1610,67 +1660,78 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         </div>
       )}
 
-      {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování */}
+      {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování + DEV FPS ukazatel */}
       {isParentMode && (
-        <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2 bg-slate-900/95 border border-slate-700/90 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
-          {(() => {
-            const isPlanningIdle = !isHeartbeatLost && !childData && (gpsTimedOut || Boolean(props.userLocation));
-            return (
-              <>
-                <span className="relative flex h-2 w-2">
-                  {!isPlanningIdle && !isHeartbeatLost && (
-                    <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${childData ? 'bg-lime-400' : 'bg-amber-400'} opacity-75`}></span>
-                  )}
+        <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2">
+          <div className="flex items-center gap-2 bg-slate-900/95 border border-slate-700/90 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
+            {(() => {
+              const isPlanningIdle = !isHeartbeatLost && !childData && (gpsTimedOut || Boolean(props.userLocation));
+              return (
+                <>
+                  <span className="relative flex h-2 w-2">
+                    {!isPlanningIdle && !isHeartbeatLost && (
+                      <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${childData ? 'bg-lime-400' : 'bg-amber-400'} opacity-75`}></span>
+                    )}
+                    <span
+                      className={`relative inline-flex rounded-full h-2 w-2 ${
+                        isHeartbeatLost
+                          ? 'bg-slate-400'
+                          : childData
+                            ? 'bg-lime-500'
+                            : isPlanningIdle
+                              ? 'bg-sky-400'
+                              : 'bg-amber-500'
+                      }`}
+                    ></span>
+                  </span>
                   <span
-                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                    className={
                       isHeartbeatLost
-                        ? 'bg-slate-400'
+                        ? 'text-slate-300'
                         : childData
-                          ? 'bg-lime-500'
+                          ? 'text-lime-300 font-bold'
                           : isPlanningIdle
-                            ? 'bg-sky-400'
-                            : 'bg-amber-500'
-                    }`}
-                  ></span>
-                </span>
-                <span
-                  className={
-                    isHeartbeatLost
-                      ? 'text-slate-300'
-                      : childData
-                        ? 'text-lime-300 font-bold'
-                        : isPlanningIdle
-                          ? 'text-slate-200 font-semibold'
-                          : 'text-amber-300'
-                  }
-                >
-                  {isHeartbeatLost ? 'Offline' : (childData ? 'Dítě sledováno' : (isPlanningIdle ? 'Režim plánování' : 'Čekám na polohu'))}
-                </span>
-                {pairedCode && !isPlanningIdle && (
-                  <span className="text-slate-400 font-mono text-[10px]">({pairedCode})</span>
-                )}
-              </>
-            );
-          })()}
+                            ? 'text-slate-200 font-semibold'
+                            : 'text-amber-300'
+                    }
+                  >
+                    {isHeartbeatLost ? 'Offline' : (childData ? 'Dítě sledováno' : (isPlanningIdle ? 'Režim plánování' : 'Čekám na polohu'))}
+                  </span>
+                  {pairedCode && !isPlanningIdle && (
+                    <span className="text-slate-400 font-mono text-[10px]">({pairedCode})</span>
+                  )}
+                </>
+              );
+            })()}
 
-          {childData?.battery !== undefined && (
-            <span className={`text-[10px] font-mono px-1 py-0.5 rounded flex items-center gap-0.5 ${
-              isLowBattery ? 'bg-red-500/20 text-red-300' : 'bg-slate-800 text-slate-300'
-            }`}>
-              <span>{childData.charging ? '⚡' : (isLowBattery ? '🪫' : '🔋')}</span>
-              <span>{childData.battery}%</span>
-            </span>
-          )}
+            {childData?.battery !== undefined && (
+              <span className={`text-[10px] font-mono px-1 py-0.5 rounded flex items-center gap-0.5 ${
+                isLowBattery ? 'bg-red-500/20 text-red-300' : 'bg-slate-800 text-slate-300'
+              }`}>
+                <span>{childData.charging ? '⚡' : (isLowBattery ? '🪫' : '🔋')}</span>
+                <span>{childData.battery}%</span>
+              </span>
+            )}
 
-          {pairedCode && (
-            <button
-              type="button"
-              onClick={() => setShowSafePassModal(true)}
-              className="ml-0.5 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors flex items-center gap-1 active:scale-95"
-              title="SafePass QR"
+            {pairedCode && (
+              <button
+                type="button"
+                onClick={() => setShowSafePassModal(true)}
+                className="ml-0.5 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors flex items-center gap-1 active:scale-95"
+                title="SafePass QR"
+              >
+                <span>🏷️</span> SafePass
+              </button>
+            )}
+          </div>
+          {import.meta.env.DEV && (
+            <div
+              ref={fpsBadgeRef}
+              className="bg-slate-900/95 border border-slate-700/90 px-2 py-1 rounded-full shadow-md text-[10px] font-mono font-bold text-emerald-400 select-none"
+              title="Živé FPS mapy (DEV)"
             >
-              <span>🏷️</span> SafePass
-            </button>
+              -- FPS
+            </div>
           )}
         </div>
       )}

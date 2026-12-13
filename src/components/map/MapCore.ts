@@ -26,6 +26,8 @@ export function getOptimalMapPixelRatio(): number {
   return Math.min(dpr, isMobile ? 1.5 : 2);
 }
 
+export const OPTIMAL_MAP_MAX_ZOOM = 17.5;
+
 /**
  * Vrací výkonově optimalizované parametry inicializace MapLibre GL pro 60 FPS na desktopu i mobilu.
  */
@@ -37,7 +39,7 @@ export function getOptimalMapOptions() {
       failIfMajorPerformanceCaveat: false,
       powerPreference: 'high-performance' as WebGLPowerPreference
     },
-    fadeDuration: 100,
+    fadeDuration: 0,
     pitchWithRotate: false,
     maxPitch: 0,
     maxTileCacheSize: 50
@@ -309,41 +311,76 @@ const CZECH_LABEL_TEXT_FIELD: maplibregl.ExpressionSpecification = [
   ['get', 'name']
 ];
 
+// Guard proti opakovanému procházení a úpravám vrstev OpenFreeMap stylu
+const optimizedStyleMaps = new WeakSet<maplibregl.Map>();
+
 /**
- * Nastaví u všech textových symbol vrstev vektorového stylu prioritu českých názvů
- * (např. „Praha / Staré Město / Nové Město“ místo anglického `name_en`).
+ * Odlehčí vektorový styl OpenFreeMap Bright a nastaví české popisky v jednom průchodu:
+ * - vypne 3D budovy (fill-extrusion) a stínované střechy (building-top),
+ * - skryje komerční POI (restaurace, obchody) a jednosměrky pod zoom 16, ponechá ulice, čtvrti a MHD zastávky,
+ * - upřednostní české popisky (`name:cs` -> `name`).
  */
-function applyCzechMapLabels(map: maplibregl.Map): void {
+function optimizeOpenFreeMapStyleAndLabels(map: maplibregl.Map): void {
+  if (optimizedStyleMaps.has(map)) return;
   const layers = map.getStyle()?.layers || [];
+  if (layers.length === 0) return;
+
+  optimizedStyleMaps.add(map);
+
   for (const layer of layers) {
-    if (layer.type !== 'symbol') continue;
-    if (layer.id.includes('shield')) continue;
-    const textField = (layer.layout as Record<string, unknown> | undefined)?.['text-field'];
-    if (!textField) continue;
-    if (JSON.stringify(textField).includes('name')) {
-      try {
-        map.setLayoutProperty(layer.id, 'text-field', CZECH_LABEL_TEXT_FIELD);
-      } catch {
-        // Ignorovat při změně stylu
+    try {
+      // 1. Vypnutí těžkých 3D budov a duplicitní 2.5D vrstvy střech
+      if (layer.type === 'fill-extrusion' || layer.id === 'building-top') {
+        map.setLayoutProperty(layer.id, 'visibility', 'none');
+        continue;
       }
+
+      // 2. Odstranění US dálničních štítů a letišť z pohledů nad Prahou
+      if (layer.id.includes('shield_us') || layer.id.includes('shield-us') || layer.id === 'airport') {
+        map.setLayoutProperty(layer.id, 'visibility', 'none');
+        continue;
+      }
+
+      // 3. Skrytí komerčních POI a šipek jednosměrek při zoom < 16 (dramaticky snižuje kolize textů při posunu mapy)
+      if (
+        layer.id.startsWith('poi_r') ||
+        layer.id.startsWith('road_oneway') ||
+        ((layer as any)['source-layer'] === 'poi' && layer.id !== 'poi_transit')
+      ) {
+        map.setLayerZoomRange(layer.id, Math.max(layer.minzoom ?? 0, 16), 24);
+      } else if (layer.id === 'poi_transit') {
+        // Zastávky MHD ponecháme čitelné pro režim MHD + pěšky od zoom >= 12
+        map.setLayerZoomRange(layer.id, Math.max(layer.minzoom ?? 0, 12), 24);
+      }
+
+      // 4. České popisky u ponechaných textových vrstev (ulice, čtvrti, vodstvo, MHD)
+      if (layer.type === 'symbol' && !layer.id.includes('shield')) {
+        const textField = (layer.layout as Record<string, unknown> | undefined)?.['text-field'];
+        if (textField && JSON.stringify(textField).includes('name')) {
+          map.setLayoutProperty(layer.id, 'text-field', CZECH_LABEL_TEXT_FIELD);
+        }
+      }
+    } catch {
+      // Ignorovat při přechodné změně stylu
     }
   }
 }
 
 /**
  * Vylepší vektorový styl OpenFreeMap Bright při přiblížení (zoom >= 15.5 / 16):
- * - upřednostní české popisky (`name:cs` -> `name`),
- * - vozovky mají tmavší asfaltově šedou barvu s tenkým tmavším obrysem (obrubníkem),
- * - chodníky a pěší zóny (footway, pedestrian, path) jsou jasně čitelné světlé pruhy podél budov,
+ * - jednorázově odlehčí styl a nastaví české popisky,
+ * - vozovky mají tmavší asfaltově šedou barvu s tenkým obrubníkem,
+ * - chodníky a pěší zóny jsou světlé pruhy podél budov,
  * - přechody pro chodce jsou zvýrazněné.
  */
 function applyPedestrianRoadAndSidewalkStyling(map: maplibregl.Map): void {
   if (!map.getSource('openmaptiles')) return;
+  optimizeOpenFreeMapStyleAndLabels(map);
+
   if (map.getLayer('pedestrian-sidewalk-corridor') && map.getLayer('pedestrian-crossings-highlight')) {
     return;
   }
 
-  applyCzechMapLabels(map);
   ensureZebraCrossingIcon(map);
 
   const routeAnchorId = findFirstExistingLayerId(map, [
