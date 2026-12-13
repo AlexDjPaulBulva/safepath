@@ -34,7 +34,12 @@ const SHORT_WALK_THRESHOLD_METERS = 520;
 const WALK_SPEED_KMH = 4.5;
 const METRO_SPEED_KMH = 33;
 const SURFACE_TRANSIT_SPEED_KMH = 22;
-const TRANSIT_LINE_BLUE = '#2563eb';
+const TRANSIT_LINE_BLUE = '#2563EB';
+const METRO_OFFICIAL_COLORS: Record<'A' | 'B' | 'C', string> = {
+  A: '#00A562',
+  B: '#F8B322',
+  C: '#CF003D'
+};
 const TRANSIT_OSRM_TIMEOUT_MS = 3200;
 const STOP_BY_ID = new Map(PRAGUE_TRANSIT_STOPS.map((stop) => [stop.id, stop]));
 const transitStreetGeometryCache = new Map<string, [number, number][]>();
@@ -49,11 +54,11 @@ function getPreferredLineAndColor(sharedLines: string[], boardStop: PragueTransi
   lineColor: string;
   isMetro: boolean;
 } {
-  const metroLine = sharedLines.find((l) => l === 'A' || l === 'B' || l === 'C');
+  const metroLine = sharedLines.find((l): l is 'A' | 'B' | 'C' => l === 'A' || l === 'B' || l === 'C');
   if (metroLine) {
     return {
       lineLabel: `Metro ${metroLine}`,
-      lineColor: TRANSIT_LINE_BLUE,
+      lineColor: METRO_OFFICIAL_COLORS[metroLine],
       isMetro: true
     };
   }
@@ -69,9 +74,11 @@ function getPreferredLineAndColor(sharedLines: string[], boardStop: PragueTransi
   }
 
   if (boardStop.type === 'metro' || alightStop.type === 'metro') {
+    const anyMetroLine = boardStop.lines.find((l): l is 'A' | 'B' | 'C' => l === 'A' || l === 'B' || l === 'C')
+      || alightStop.lines.find((l): l is 'A' | 'B' | 'C' => l === 'A' || l === 'B' || l === 'C');
     return {
-      lineLabel: 'Metro / přestup MHD',
-      lineColor: TRANSIT_LINE_BLUE,
+      lineLabel: anyMetroLine ? `Metro ${anyMetroLine}` : 'Metro / přestup MHD',
+      lineColor: anyMetroLine ? METRO_OFFICIAL_COLORS[anyMetroLine] : TRANSIT_LINE_BLUE,
       isMetro: true
     };
   }
@@ -200,8 +207,149 @@ function buildTransitCorridorWaypoints(
 }
 
 /**
+ * Sestaví plynulou podzemní linii metra přes přesné souřadnice stanic pomocí dostředivé
+ * Catmull-Rom křivky (prochází přesně všemi stanicemi bez kličkování po chodnících a přechodech).
+ */
+function buildSmoothMetroTrackGeometry(stopWaypoints: [number, number][]): [number, number][] {
+  if (stopWaypoints.length <= 2) {
+    return stopWaypoints.map(([lat, lng]) => [lat, lng]);
+  }
+
+  const pts = stopWaypoints;
+  const result: [number, number][] = [[pts[0][0], pts[0][1]]];
+  const subdivisions = 8;
+
+  const distScaled = (a: [number, number], b: [number, number]) => {
+    const dLat = b[0] - a[0];
+    const dLng = (b[1] - a[1]) * 0.64; // cos(50°) korekce pro Prahu
+    return Math.sqrt(Math.max(1e-12, Math.hypot(dLat, dLng)));
+  };
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0: [number, number] = i > 0
+      ? pts[i - 1]
+      : [2 * pts[0][0] - pts[1][0], 2 * pts[0][1] - pts[1][1]];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3: [number, number] = i + 2 < pts.length
+      ? pts[i + 2]
+      : [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
+
+    const t0 = 0;
+    const t1 = t0 + distScaled(p0, p1);
+    const t2 = t1 + distScaled(p1, p2);
+    const t3 = t2 + distScaled(p2, p3);
+
+    for (let step = 1; step <= subdivisions; step++) {
+      if (step === subdivisions) {
+        result.push([p2[0], p2[1]]);
+        continue;
+      }
+      const t = t1 + ((t2 - t1) * step) / subdivisions;
+      const lerpPt = (a: [number, number], b: [number, number], ta: number, tb: number): [number, number] => {
+        const denom = tb - ta || 1e-6;
+        const wa = (tb - t) / denom;
+        const wb = (t - ta) / denom;
+        return [a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb];
+      };
+      const A1 = lerpPt(p0, p1, t0, t1);
+      const A2 = lerpPt(p1, p2, t1, t2);
+      const A3 = lerpPt(p2, p3, t2, t3);
+      const B1 = lerpPt(A1, A2, t0, t2);
+      const B2 = lerpPt(A2, A3, t1, t3);
+      const C = lerpPt(B1, B2, t1, t2);
+      result.push(C);
+    }
+  }
+
+  result[0] = [pts[0][0], pts[0][1]];
+  result[result.length - 1] = [pts[pts.length - 1][0], pts[pts.length - 1][1]];
+  return result;
+}
+
+/**
+ * Odstraní smyčky kolem nástupní či výstupní zastávky (např. otočky přes přechody/chodníkové ostrůvky).
+ */
+function trimStopApproachLoops(
+  rawPts: [number, number][],
+  exactPoint: [number, number],
+  side: 'start' | 'end'
+): [number, number][] {
+  const pts = [...rawPts];
+  if (pts.length <= 2) return pts;
+
+  if (side === 'end') {
+    const scanStart = Math.max(1, pts.length - 20);
+    let maxDistAfterMin = 0;
+    let bestCutIdx = -1;
+    for (let k = scanStart; k < pts.length - 1; k++) {
+      const d = getDistance(pts[k][0], pts[k][1], exactPoint[0], exactPoint[1]);
+      if (d <= 65) {
+        maxDistAfterMin = 0;
+        for (let m = k + 1; m < pts.length; m++) {
+          const dm = getDistance(pts[m][0], pts[m][1], exactPoint[0], exactPoint[1]);
+          if (dm > maxDistAfterMin) maxDistAfterMin = dm;
+        }
+        // Pokud cesta po přiblížení na <= 65 m vybočí dál do smyčky a pak se vrací, ořízneme smyčku
+        if (maxDistAfterMin > d + 20) {
+          bestCutIdx = k;
+          break;
+        }
+      }
+    }
+    if (bestCutIdx !== -1) {
+      pts.length = bestCutIdx + 1;
+    }
+
+    while (pts.length > 2) {
+      const n = pts.length;
+      const distPrev = getDistance(pts[n - 2][0], pts[n - 2][1], exactPoint[0], exactPoint[1]);
+      const distLast = getDistance(pts[n - 1][0], pts[n - 1][1], exactPoint[0], exactPoint[1]);
+      if (distPrev < 120 && distPrev < distLast) {
+        pts.pop();
+        continue;
+      }
+      break;
+    }
+    return pts;
+  }
+
+  // side === 'start'
+  const scanEnd = Math.min(pts.length - 1, 20);
+  let bestStartCutIdx = -1;
+  for (let k = scanEnd; k >= 1; k--) {
+    const d = getDistance(pts[k][0], pts[k][1], exactPoint[0], exactPoint[1]);
+    if (d <= 65) {
+      let maxSwingBefore = 0;
+      for (let m = 0; m < k; m++) {
+        const dm = getDistance(pts[m][0], pts[m][1], exactPoint[0], exactPoint[1]);
+        if (dm > maxSwingBefore) maxSwingBefore = dm;
+      }
+      if (maxSwingBefore > d + 20) {
+        bestStartCutIdx = k;
+        break;
+      }
+    }
+  }
+  if (bestStartCutIdx !== -1) {
+    pts.splice(0, bestStartCutIdx);
+  }
+
+  while (pts.length > 2) {
+    const distFirst = getDistance(pts[0][0], pts[0][1], exactPoint[0], exactPoint[1]);
+    const distSecond = getDistance(pts[1][0], pts[1][1], exactPoint[0], exactPoint[1]);
+    if (distSecond < 120 && distSecond < distFirst) {
+      pts.shift();
+      continue;
+    }
+    break;
+  }
+  return pts;
+}
+
+/**
  * Získá hustou reálnou uliční geometrii z OSRM (`foot` profil s `geometries=geojson&overview=full&continue_straight=true`)
- * přes všechny zastávky daného MHD úseku jako waypointy. Nikdy potichu nepadá na přímou čáru přes budovy;
+ * přes všechny zastávky povrchové MHD (tramvaj/autobus) jako waypointy. Nikdy potichu nepadá na přímou čáru přes budovy;
  * při chybě zaloguje chybu do konzole a provede 1 opakovaný pokus (retry).
  */
 async function fetchTransitStreetGeometry(
@@ -252,13 +400,17 @@ async function fetchTransitStreetGeometry(
         throw new Error(`Neplatná odpověď OSRM pro MHD waypointy (code=${data?.code ?? 'unknown'})`);
       }
 
-      const streetPts: [number, number][] = rawCoords
+      let streetPts: [number, number][] = rawCoords
         .filter((pt: any) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]))
         .map(([lng, lat]: [number, number]) => [lat, lng] as [number, number]);
 
       if (streetPts.length < 2) {
         throw new Error('OSRM vrátilo méně než 2 validní souřadnice pro MHD úsek.');
       }
+
+      // Odstraníme případné otočkové smyčky přímo u nástupní a výstupní zastávky
+      streetPts = trimStopApproachLoops(streetPts, boardPt, 'start');
+      streetPts = trimStopApproachLoops(streetPts, alightPt, 'end');
 
       // Ukotvíme přesně na ikony nástupní a výstupní zastávky bez přepsání uličních lomových bodů
       if (getDistance(streetPts[0][0], streetPts[0][1], boardPt[0], boardPt[1]) > 2) {
@@ -299,7 +451,7 @@ async function fetchTransitStreetGeometry(
 }
 
 /**
- * Ukotví pěší úsek přesně na souřadnice startu/zastávky/cíle a ořízne drobné koncové přestřely u zastávky.
+ * Ukotví pěší úsek přesně na souřadnice startu/zastávky/cíle a odstraní koncové smyčky (např. obcházení předmostí u stanice).
  */
 function anchorWalkSegmentToStop(
   rawGeom: [number, number][],
@@ -307,7 +459,7 @@ function anchorWalkSegmentToStop(
   exactEnd: [number, number],
   mode: 'to-board-stop' | 'from-alight-stop'
 ): [number, number][] {
-  const pts: [number, number][] = Array.isArray(rawGeom)
+  let pts: [number, number][] = Array.isArray(rawGeom)
     ? rawGeom
         .filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
         .map(([lat, lng]) => [lat, lng] as [number, number])
@@ -318,17 +470,7 @@ function anchorWalkSegmentToStop(
   }
 
   if (mode === 'to-board-stop') {
-    // Ořízneme koncový přestřel za nástupní zastávkou (max posledních 3 bodů do 80 m od zastávky)
-    while (pts.length > 2 && pts.length >= 3) {
-      const n = pts.length;
-      const distPrev = getDistance(pts[n - 2][0], pts[n - 2][1], exactEnd[0], exactEnd[1]);
-      const distLast = getDistance(pts[n - 1][0], pts[n - 1][1], exactEnd[0], exactEnd[1]);
-      if (distPrev < 85 && distPrev < distLast) {
-        pts.pop();
-        continue;
-      }
-      break;
-    }
+    pts = trimStopApproachLoops(pts, exactEnd, 'end');
     pts[0] = exactStart;
     if (getDistance(pts[pts.length - 1][0], pts[pts.length - 1][1], exactEnd[0], exactEnd[1]) > 1) {
       pts.push(exactEnd);
@@ -338,16 +480,7 @@ function anchorWalkSegmentToStop(
     return pts;
   }
 
-  // Ořízneme počáteční přestřel před výstupní zastávkou (max prvních 3 bodů do 85 m od zastávky)
-  while (pts.length > 2) {
-    const distFirst = getDistance(pts[0][0], pts[0][1], exactStart[0], exactStart[1]);
-    const distSecond = getDistance(pts[1][0], pts[1][1], exactStart[0], exactStart[1]);
-    if (distSecond < 85 && distSecond < distFirst) {
-      pts.shift();
-      continue;
-    }
-    break;
-  }
+  pts = trimStopApproachLoops(pts, exactStart, 'start');
   if (getDistance(pts[0][0], pts[0][1], exactStart[0], exactStart[1]) > 1) {
     pts.unshift(exactStart);
   } else {
@@ -636,10 +769,15 @@ export async function calculateTransitRoute(
   const { lineLabel, lineColor, isMetro } = getPreferredLineAndColor(sharedLines, boardStop, alightStop);
   const transitWaypoints = buildTransitCorridorWaypoints(boardStop, alightStop, sharedLines);
 
-  // Paralelní výpočet obou pěších úseků a husté reálné uliční geometrie MHD úseku přes OSRM waypointy
+  // Paralelní výpočet obou pěších úseků; Metro (A/B/C) používá plynulou podzemní linii stanic bez uličního OSRM,
+  // povrchová MHD (Tramvaj/Bus) využívá hustou uliční geometrii OSRM bez smyček u zastávek.
+  const transitPromise = isMetro
+    ? Promise.resolve(buildSmoothMetroTrackGeometry(transitWaypoints))
+    : fetchTransitStreetGeometry(transitWaypoints, signal);
+
   const [walk1Res, transitCoords, walk2Res] = await Promise.all([
     fetchOSRMRoute(startLat, startLng, boardStop.lat, boardStop.lng, safetyNodes, timeOfDay, profiles, activeMode, signal),
-    fetchTransitStreetGeometry(transitWaypoints, signal),
+    transitPromise,
     fetchOSRMRoute(alightStop.lat, alightStop.lng, endLat, endLng, safetyNodes, timeOfDay, profiles, activeMode, signal)
   ]);
 

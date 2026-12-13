@@ -11,6 +11,22 @@ export const TRANSIT_STOPS_SOURCE_ID = 'transit-stops-source';
 export const TRANSIT_STOPS_CIRCLE_LAYER_ID = 'transit-stops-circle';
 export const TRANSIT_STOPS_LABEL_LAYER_ID = 'transit-stops-label';
 
+export const OFFICIAL_METRO_COLORS = {
+  A: '#00A562',
+  B: '#F8B322',
+  C: '#CF003D',
+  SURFACE: '#2563EB'
+} as const;
+
+export function resolveOfficialTransitColor(lineLabel?: string, explicitColor?: string): string {
+  if (lineLabel) {
+    if (/\bMetro\s*A\b/i.test(lineLabel)) return OFFICIAL_METRO_COLORS.A;
+    if (/\bMetro\s*B\b/i.test(lineLabel)) return OFFICIAL_METRO_COLORS.B;
+    if (/\bMetro\s*C\b/i.test(lineLabel)) return OFFICIAL_METRO_COLORS.C;
+  }
+  return explicitColor || OFFICIAL_METRO_COLORS.SURFACE;
+}
+
 /**
  * Normalizuje a ověří pole souřadnic pro MapLibre GeoJSON.
  * MapLibre vyžaduje formát [lng, lat].
@@ -574,6 +590,7 @@ export interface TransitStopOverlayPoint {
   lat: number;
   label: string;
   kind: 'board' | 'alight';
+  lineLabel?: string;
 }
 
 /**
@@ -605,17 +622,18 @@ export function renderTransitRouteOverlay(
   map: maplibregl.Map,
   transitCoordsRaw: [number, number][],
   stops: TransitStopOverlayPoint[],
-  transitColor: string = '#2563eb'
+  transitColor: string = OFFICIAL_METRO_COLORS.SURFACE
 ): void {
   if (!map || !map.getStyle()) return;
 
+  const resolvedColor = resolveOfficialTransitColor(stops[0]?.lineLabel, transitColor);
   const transitCoords = normalizeRouteCoords(transitCoordsRaw);
   if (transitCoords.length < 2) {
     clearTransitRouteOverlay(map);
     return;
   }
 
-  const nextSig = `${computeSegmentsSignature([transitCoords])}_${transitColor}_${stops.map(s => s.label).join('|')}`;
+  const nextSig = `${computeSegmentsSignature([transitCoords])}_${resolvedColor}_${stops.map(s => s.label).join('|')}`;
   const sourcesExist = Boolean(map.getSource(TRANSIT_ROUTE_SOURCE_ID) && map.getSource(TRANSIT_STOPS_SOURCE_ID));
   const needsUpdate = !sourcesExist || lastTransitSignature.get(map) !== nextSig;
   lastTransitSignature.set(map, nextSig);
@@ -624,7 +642,7 @@ export function renderTransitRouteOverlay(
     type: 'FeatureCollection',
     features: [{
       type: 'Feature',
-      properties: { color: transitColor },
+      properties: { color: resolvedColor },
       geometry: { type: 'LineString', coordinates: transitCoords }
     }]
   };
@@ -636,7 +654,7 @@ export function renderTransitRouteOverlay(
       properties: {
         label: s.label,
         kind: s.kind,
-        color: transitColor
+        color: resolvedColor
       },
       geometry: { type: 'Point', coordinates: [s.lng, s.lat] }
     }))

@@ -787,7 +787,11 @@ export const Sidebar = React.memo(function Sidebar({
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <h4 className="text-base font-bold text-blue-300 flex items-center gap-2">
-                          <span>🚋</span>
+                          <span
+                            className="inline-block w-3 h-3 rounded-full shrink-0 border border-white/80 shadow-sm"
+                            style={{ backgroundColor: transitRoute.lineColor }}
+                            aria-hidden="true"
+                          />
                           <span>MHD + pěšky ({transitRoute.lineLabel})</span>
                         </h4>
                         <p className="text-[11px] text-slate-300 mt-0.5">

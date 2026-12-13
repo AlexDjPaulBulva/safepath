@@ -269,8 +269,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         transitCoords: transit,
         walk2Coords: w2,
         stops: [
-          { lng: boardCoord[0], lat: boardCoord[1], label: `Nástup: ${tRoute.boardStop.name}`, kind: 'board' },
-          { lng: alightCoord[0], lat: alightCoord[1], label: `Výstup: ${tRoute.alightStop.name}`, kind: 'alight' }
+          { lng: boardCoord[0], lat: boardCoord[1], label: `Nástup: ${tRoute.boardStop.name}`, kind: 'board', lineLabel: tRoute.lineLabel },
+          { lng: alightCoord[0], lat: alightCoord[1], label: `Výstup: ${tRoute.alightStop.name}`, kind: 'alight', lineLabel: tRoute.lineLabel }
         ],
         transitColor: tRoute.lineColor,
         isPending

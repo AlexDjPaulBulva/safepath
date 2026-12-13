@@ -267,8 +267,8 @@ export const PRAGUE_TRANSIT_STOPS: PragueTransitStop[] = [
   {
     id: 'stop-vysehrad',
     name: 'Vyšehrad',
-    lat: 50.0629,
-    lng: 14.4306,
+    lat: 50.0632,
+    lng: 14.4302,
     type: 'metro',
     lines: ['C'],
     mksCamerasCount: 3,
