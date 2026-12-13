@@ -24,6 +24,7 @@ import {
   PRAGUE_CENTER_LNG_LAT,
   VIBRANT_STREET_STYLE,
   RASTER_FALLBACK_STYLE,
+  MAP_ATTRIBUTION_OPTIONS,
   ensureBaseStyleAndLayers,
   updateCrossingsOverlayData,
   MAP_BACKGROUND_COLOR
@@ -269,6 +270,20 @@ export function Map(props: MapEngineProps) {
   const [showSafePassModal, setShowSafePassModal] = useState<boolean>(false);
   const [isHeartbeatLost, setIsHeartbeatLost] = useState<boolean>(false);
   const [minutesSinceLastSeen, setMinutesSinceLastSeen] = useState<number>(0);
+  const [gpsTimedOut, setGpsTimedOut] = useState<boolean>(false);
+
+  // Po ~5 sekundách bez aktivní živé polohy přepnout stav „Čekám na polohu“ na klidný režim plánování
+  useEffect(() => {
+    if (childData) {
+      setGpsTimedOut(false);
+      return;
+    }
+    setGpsTimedOut(false);
+    const timer = setTimeout(() => {
+      setGpsTimedOut(true);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [childData, pairedCode]);
 
   const childDataRef = useRef(childData);
   childDataRef.current = childData;
@@ -522,9 +537,13 @@ export function Map(props: MapEngineProps) {
       touchZoomRotate: true,
       boxZoom: false,
       maxPitch: 35,
+      attributionControl: false,
       failIfMajorPerformanceCaveat: false,
       ...({ antialias: true } as any)
     });
+
+    // Kompaktní atribuce umístěná vlevo od tlačítka SAFE HAVEN (SOS) bez překryvu
+    map.addControl(new maplibregl.AttributionControl(MAP_ATTRIBUTION_OPTIONS), 'bottom-right');
 
     // Navigační kompas v pravém horním rohu
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
@@ -1615,17 +1634,41 @@ export function Map(props: MapEngineProps) {
         </div>
       )}
 
-      {/* Minimalistická stavová pilulka spárovaného dítěte */}
+      {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování */}
       {pairedCode && isParentMode && (
-        <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2 bg-slate-900/85 backdrop-blur-md border border-slate-700/70 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
+        <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
           <span className="relative flex h-2 w-2">
-            <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${isHeartbeatLost ? 'bg-slate-500' : (childData ? 'bg-lime-400' : 'bg-amber-400')} opacity-75`}></span>
-            <span className={`relative inline-flex rounded-full h-2 w-2 ${isHeartbeatLost ? 'bg-slate-400' : (childData ? 'bg-lime-500' : 'bg-amber-500')}`}></span>
+            {!gpsTimedOut && !isHeartbeatLost && (
+              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${childData ? 'bg-lime-400' : 'bg-amber-400'} opacity-75`}></span>
+            )}
+            <span
+              className={`relative inline-flex rounded-full h-2 w-2 ${
+                isHeartbeatLost
+                  ? 'bg-slate-400'
+                  : childData
+                    ? 'bg-lime-500'
+                    : gpsTimedOut
+                      ? 'bg-sky-400'
+                      : 'bg-amber-500'
+              }`}
+            ></span>
           </span>
-          <span className={isHeartbeatLost ? 'text-slate-300' : (childData ? 'text-lime-300 font-bold' : 'text-amber-300')}>
-            {isHeartbeatLost ? 'Offline' : (childData ? 'Dítě sledováno' : 'Čekám na polohu')}
+          <span
+            className={
+              isHeartbeatLost
+                ? 'text-slate-300'
+                : childData
+                  ? 'text-lime-300 font-bold'
+                  : gpsTimedOut
+                    ? 'text-slate-200 font-semibold'
+                    : 'text-amber-300'
+            }
+          >
+            {isHeartbeatLost ? 'Offline' : (childData ? 'Dítě sledováno' : (gpsTimedOut ? 'Režim plánování' : 'Čekám na polohu'))}
           </span>
-          <span className="text-slate-400 font-mono text-[10px]">({pairedCode})</span>
+          {!gpsTimedOut && (
+            <span className="text-slate-400 font-mono text-[10px]">({pairedCode})</span>
+          )}
 
           {childData?.battery !== undefined && (
             <span className={`text-[10px] font-mono px-1 py-0.5 rounded flex items-center gap-0.5 ${

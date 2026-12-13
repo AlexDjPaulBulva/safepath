@@ -6,7 +6,14 @@ import { Header } from './Header';
 import { ModeSelectionModal } from './ModeSelectionModal';
 import { OpenDataService, SafetyFeature } from '../lib/opendata';
 import { generateParentArguments, RouteComparison } from '../lib/nlp-generator';
-import { fetchOSRMRoute, RouteResult, RouteSegment, getPointAlongRoute, getCachedRoute } from '../lib/routing';
+import {
+  fetchOSRMRoute,
+  RouteResult,
+  RouteSegment,
+  getPointAlongRoute,
+  getCachedRoute,
+  PAUSE_SAFE_ROUTING_FASTEST_ONLY
+} from '../lib/routing';
 import { getDistance } from '../lib/safety-engine';
 import { fetchOSMCameras, OSMSurveillanceFeature } from '../lib/osm-surveillance-harvester';
 import { reverseGeocode, getLocalStreetOrPlace } from '../lib/geocoding';
@@ -1020,9 +1027,12 @@ export function ParentDashboard({
           routeA={routeA}
           routeB={routeB}
           routeC={routeC}
-          fastestRoute={fastestRoute}
-          showFastestRoute={showFastestRoute}
-          onToggleFastestRoute={() => setShowFastestRoute(prev => !prev)}
+          fastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute}
+          showFastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? false : showFastestRoute}
+          onToggleFastestRoute={() => {
+            if (PAUSE_SAFE_ROUTING_FASTEST_ONLY) return;
+            setShowFastestRoute(prev => !prev);
+          }}
           argumentsText={argumentsText}
           layers={layers}
           onToggleLayer={toggleLayer}
@@ -1190,8 +1200,8 @@ export function ParentDashboard({
             routeA={routeA}
             routeB={routeB}
             routeC={routeC}
-            fastestRoute={fastestRoute}
-            showFastestRoute={showFastestRoute}
+            fastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute}
+            showFastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? false : showFastestRoute}
             selectedRoute={selectedRoute}
             startPoint={startPoint}
             endPoint={endPoint}

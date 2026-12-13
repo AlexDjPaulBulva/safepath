@@ -5,6 +5,11 @@ export const PRAGUE_CENTER_LNG_LAT: [number, number] = [14.4378, 50.0755];
 
 export const MAP_BACKGROUND_COLOR = '#f8f4f0';
 
+// Kompaktní režim atribuce mapy, aby nedocházelo ke kolizi s tlačítkem SOS vpravo dole
+export const MAP_ATTRIBUTION_OPTIONS: maplibregl.AttributionControlOptions = {
+  compact: true
+};
+
 // Vektorový styl OpenFreeMap Bright s detailní geometrií budov, komunikací, chodníků a pěších zón
 export const OPENFREEMAP_BRIGHT_STYLE_URL = 'https://tiles.openfreemap.org/styles/bright';
 

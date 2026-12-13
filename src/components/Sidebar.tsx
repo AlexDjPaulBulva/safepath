@@ -182,49 +182,49 @@ function RouteCard({
         </span>
       </div>
       
-      {/* 4. Nahrazení nízkých procent dohledu konkrétními čísly */}
+      {/* 4. Nahrazení nízkých procent dohledu konkrétními čísly se zvýšeným kontrastem popisků */}
       <div className="grid grid-cols-2 gap-2 text-sm">
-        <div className="flex items-center space-x-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80">
+        <div className="flex items-center space-x-2 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80">
           <span className="text-xl">⏱️</span>
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold">Čas chůze</div>
-            <div className="font-bold text-slate-200">{durationMinutes} min</div>
-            <div className="text-[10px] text-slate-400">{distanceText}</div>
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-300 uppercase tracking-wide font-bold">Čas chůze</div>
+            <div className="font-bold text-white leading-tight">{durationMinutes} min</div>
+            <div className="text-[11px] text-slate-300/90 font-medium">{distanceText}</div>
           </div>
         </div>
 
         <div 
           onClick={() => onFocusFeature?.('camera')}
-          className="flex items-center space-x-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80 hover:border-sky-500/60 hover:bg-slate-800/80 cursor-pointer transition-all active:scale-95 group" 
+          className="flex items-center space-x-2 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80 hover:border-sky-500/60 hover:bg-slate-800/85 cursor-pointer transition-all active:scale-95 group" 
           onMouseEnter={() => onMetricHover('camera')} 
           onMouseLeave={() => onMetricHover(null)}
           title="Klepněte pro zobrazení první MKS kamery na trase"
         >
           <span className="text-xl group-hover:scale-110 transition-transform">🎥</span>
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold flex items-center justify-between">
-              <span>Kamerový dohled</span>
-              <span className="text-[9px] text-sky-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity">Zobrazit ↗</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-slate-300 uppercase tracking-wide font-bold flex items-center justify-between gap-1">
+              <span className="truncate">Kamerový dohled</span>
+              <span className="text-[10px] text-sky-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity shrink-0">↗</span>
             </div>
             <div className="font-bold text-emerald-400 leading-tight">
               {camerasCount} MKS kamer
             </div>
-            <div className="text-[10px] text-slate-400">na trase a křižovatkách</div>
+            <div className="text-[11px] text-slate-300/90 font-medium leading-snug">na trase a křižovatkách</div>
           </div>
         </div>
 
         <div 
-          className="flex items-center space-x-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80" 
+          className="flex items-center space-x-2 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80" 
           onMouseEnter={() => onMetricHover('dark')} 
           onMouseLeave={() => onMetricHover(null)}
         >
           <span className="text-xl">💡</span>
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold">Osvětlení (THMP)</div>
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-300 uppercase tracking-wide font-bold">Osvětlení (THMP)</div>
             <div className="font-bold text-emerald-400 leading-tight">
               Osvětlené třídy
             </div>
-            <div className="text-[10px] text-slate-400">
+            <div className="text-[11px] text-slate-300/90 font-medium leading-snug">
               {route.metrics?.lightingCoveragePercent ?? 98} % v kuželu světel
             </div>
           </div>
@@ -232,61 +232,61 @@ function RouteCard({
 
         <div 
           onClick={() => onFocusFeature?.('traffic_light')}
-          className="flex items-center space-x-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80 hover:border-emerald-500/60 hover:bg-slate-800/80 cursor-pointer transition-all active:scale-95 group"
+          className="flex items-center space-x-2 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80 hover:border-emerald-500/60 hover:bg-slate-800/85 cursor-pointer transition-all active:scale-95 group"
           title="Klepněte pro zobrazení prvního semaforu / přechodu na trase"
         >
           <span className="text-xl group-hover:scale-110 transition-transform">🚦</span>
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold flex items-center justify-between">
-              <span>Přecházení</span>
-              <span className="text-[9px] text-emerald-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity">Zobrazit ↗</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-slate-300 uppercase tracking-wide font-bold flex items-center justify-between gap-1">
+              <span className="truncate">Přecházení</span>
+              <span className="text-[10px] text-emerald-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity shrink-0">↗</span>
             </div>
             <div className="font-bold text-emerald-400 leading-tight">
               {crossingsCount > 0 ? `${crossingsCount} semaforů / přechodů` : '0 semaforů na trase'}
             </div>
-            <div className="text-[10px] text-slate-400">0 neřízených křížení</div>
+            <div className="text-[11px] text-slate-300/90 font-medium leading-snug">0 neřízených křížení</div>
           </div>
         </div>
 
         <div 
           onClick={() => onFocusFeature?.('hazard')}
-          className="flex items-center space-x-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80 hover:border-amber-500/60 hover:bg-slate-800/80 cursor-pointer transition-all active:scale-95 group" 
+          className="flex items-center space-x-2 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80 hover:border-amber-500/60 hover:bg-slate-800/85 cursor-pointer transition-all active:scale-95 group" 
           onMouseEnter={() => onMetricHover('hazard')} 
           onMouseLeave={() => onMetricHover(null)}
           title="Klepněte pro zobrazení rizikového místa na trase"
         >
           <span className="text-xl group-hover:scale-110 transition-transform">⚠️</span>
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold flex items-center justify-between">
-              <span>Rizika (CDV)</span>
-              <span className="text-[9px] text-amber-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity">Zobrazit ↗</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-slate-300 uppercase tracking-wide font-bold flex items-center justify-between gap-1">
+              <span className="truncate">Rizika (CDV)</span>
+              <span className="text-[10px] text-amber-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity shrink-0">↗</span>
             </div>
             <div className={`font-bold leading-tight ${hazardsCount === 0 ? 'text-emerald-400' : 'text-red-400'}`}>
               {hazardsCount === 0
                 ? '0 kolizních míst'
                 : `${hazardsCount} rizik`}
             </div>
-            <div className="text-[10px] text-slate-400">databáze nehod PČR</div>
+            <div className="text-[11px] text-slate-300/90 font-medium leading-snug">databáze nehod PČR</div>
           </div>
         </div>
 
         <div 
           onClick={() => onFocusFeature?.('school')}
-          className="flex items-center space-x-2 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80 hover:border-indigo-500/60 hover:bg-slate-800/80 cursor-pointer transition-all active:scale-95 group"
+          className="flex items-center space-x-2 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80 hover:border-indigo-500/60 hover:bg-slate-800/85 cursor-pointer transition-all active:scale-95 group"
           title="Klepněte pro zobrazení školní zóny na trase"
         >
           <span className="text-xl group-hover:scale-110 transition-transform">🎒</span>
-          <div>
-            <div className="text-[10px] text-slate-500 uppercase font-bold flex items-center justify-between">
-              <span>Školní zóna</span>
-              <span className="text-[9px] text-indigo-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity">Zobrazit ↗</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-slate-300 uppercase tracking-wide font-bold flex items-center justify-between gap-1">
+              <span className="truncate">Školní zóna</span>
+              <span className="text-[10px] text-indigo-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity shrink-0">↗</span>
             </div>
-            <div className={`font-bold leading-tight ${(route.metrics?.schoolZonePercent ?? 0) > 0 ? 'text-emerald-400' : 'text-slate-300'}`}>
+            <div className={`font-bold leading-tight ${(route.metrics?.schoolZonePercent ?? 0) > 0 ? 'text-emerald-400' : 'text-slate-100'}`}>
               {(route.metrics?.schoolZonePercent ?? 0) > 0
                 ? `${route.metrics.schoolZonePercent} % v koridoru ZŠ`
                 : 'Bezpečné chodníky'}
             </div>
-            <div className="text-[10px] text-slate-400">IPR Praha</div>
+            <div className="text-[11px] text-slate-300/90 font-medium leading-snug">IPR Praha</div>
           </div>
         </div>
       </div>
@@ -733,8 +733,8 @@ export function Sidebar({
                   )}
                 </div>
 
-                {/* 2. Čisté srovnání s nejrychlejší trasou */}
-                {fastestRoute && (
+                {/* 2. Čisté srovnání s nejrychlejší trasou (skryto, pokud je aktivní režim čistě nejrychlejší trasy) */}
+                {!PAUSE_SAFE_ROUTING_FASTEST_ONLY && fastestRoute && (
                   <div className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/70 flex items-center justify-between transition-all hover:bg-slate-800/70">
                     <div className="flex items-center gap-2.5">
                       <span className="text-base">⚡</span>

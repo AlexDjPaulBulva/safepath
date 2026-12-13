@@ -330,3 +330,22 @@ select,
   color: #7dd3fc !important;
 }
 
+/* MapLibre kompaktní atribuce odsazená vlevo od tlačítka NOUZOVÝ ÚKRYT SAFE HAVEN (SOS) */
+.maplibregl-ctrl-bottom-right {
+  right: 256px !important;
+  bottom: calc(var(--bottom-sheet-height, 0px) + 14px + env(safe-area-inset-bottom, 0px)) !important;
+  z-index: 400 !important;
+  max-width: calc(100vw - 280px);
+}
+
+.maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+  margin: 0 !important;
+  background-color: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  font-size: 10px !important;
+  color: #334155 !important;
+}
+
+
