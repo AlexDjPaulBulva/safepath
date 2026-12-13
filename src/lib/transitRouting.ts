@@ -35,7 +35,9 @@ const WALK_SPEED_KMH = 4.5;
 const METRO_SPEED_KMH = 33;
 const SURFACE_TRANSIT_SPEED_KMH = 22;
 const TRANSIT_LINE_BLUE = '#2563eb';
+const TRANSIT_OSRM_TIMEOUT_MS = 3200;
 const STOP_BY_ID = new Map(PRAGUE_TRANSIT_STOPS.map((stop) => [stop.id, stop]));
+const transitStreetGeometryCache = new Map<string, [number, number][]>();
 
 function toWalkMinutes(meters: number): number {
   const mPerMin = (WALK_SPEED_KMH * 1000) / 60;
@@ -125,10 +127,10 @@ function sanitizeCorridorNoLoops(
 }
 
 /**
- * Sestaví plynulou přímou trasu MHD přes uspořádanou sekvenci zastávek sdílené linky
- * bez automobilového routování v jednosměrkách a bez smyček do vedlejších bloků.
+ * Sestaví uspořádanou sekvenci souřadnic zastávek daného MHD úseku
+ * (nástupní, všechny mezizastávky po trase, výstupní) jako vstupní waypointy pro OSRM.
  */
-function buildTransitCorridorGeometry(
+function buildTransitCorridorWaypoints(
   boardStop: PragueTransitStop,
   alightStop: PragueTransitStop,
   sharedLines: string[]
@@ -165,7 +167,7 @@ function buildTransitCorridorGeometry(
     return sanitizeCorridorNoLoops(bestChain, boardPt, alightPt);
   }
 
-  // 2. Fallback pro nepárovou nebo přímou spojnici: pouze monotónně ležící mezizastávky bez smyček
+  // 2. Fallback seznamu zastávek, pokud dvojice nemá záznam v LINE_STOP_SEQUENCES
   const primaryLine = sharedLines[0];
   const corridorPts: [number, number][] = [boardPt];
 
@@ -195,6 +197,105 @@ function buildTransitCorridorGeometry(
 
   corridorPts.push(alightPt);
   return sanitizeCorridorNoLoops(corridorPts, boardPt, alightPt);
+}
+
+/**
+ * Získá hustou reálnou uliční geometrii z OSRM (`foot` profil s `geometries=geojson&overview=full&continue_straight=true`)
+ * přes všechny zastávky daného MHD úseku jako waypointy. Nikdy potichu nepadá na přímou čáru přes budovy;
+ * při chybě zaloguje chybu do konzole a provede 1 opakovaný pokus (retry).
+ */
+async function fetchTransitStreetGeometry(
+  stopWaypoints: [number, number][],
+  signal?: AbortSignal
+): Promise<[number, number][]> {
+  if (!stopWaypoints || stopWaypoints.length < 2) {
+    throw new Error('Nedostatečný počet zastávek pro výpočet MHD geometrie.');
+  }
+
+  const cacheKey = stopWaypoints
+    .map(([lat, lng]) => `${lat.toFixed(5)},${lng.toFixed(5)}`)
+    .join(';');
+  const cached = transitStreetGeometryCache.get(cacheKey);
+  if (cached && cached.length >= 2) {
+    return cached;
+  }
+
+  const coordStr = stopWaypoints
+    .map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)}`)
+    .join(';');
+  const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordStr}?geometries=geojson&overview=full&continue_straight=true`;
+
+  const boardPt = stopWaypoints[0];
+  const alightPt = stopWaypoints[stopWaypoints.length - 1];
+
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (signal?.aborted) {
+      const abortErr = new Error('Aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), TRANSIT_OSRM_TIMEOUT_MS);
+    const onParentAbort = () => controller.abort();
+    signal?.addEventListener('abort', onParentAbort, { once: true });
+
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) {
+        throw new Error(`OSRM foot API vrátilo HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const rawCoords = data?.routes?.[0]?.geometry?.coordinates;
+      if (data?.code !== 'Ok' || !Array.isArray(rawCoords) || rawCoords.length < 2) {
+        throw new Error(`Neplatná odpověď OSRM pro MHD waypointy (code=${data?.code ?? 'unknown'})`);
+      }
+
+      const streetPts: [number, number][] = rawCoords
+        .filter((pt: any) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]))
+        .map(([lng, lat]: [number, number]) => [lat, lng] as [number, number]);
+
+      if (streetPts.length < 2) {
+        throw new Error('OSRM vrátilo méně než 2 validní souřadnice pro MHD úsek.');
+      }
+
+      // Ukotvíme přesně na ikony nástupní a výstupní zastávky bez přepsání uličních lomových bodů
+      if (getDistance(streetPts[0][0], streetPts[0][1], boardPt[0], boardPt[1]) > 2) {
+        streetPts.unshift(boardPt);
+      } else {
+        streetPts[0] = boardPt;
+      }
+      const lastIdx = streetPts.length - 1;
+      if (getDistance(streetPts[lastIdx][0], streetPts[lastIdx][1], alightPt[0], alightPt[1]) > 2) {
+        streetPts.push(alightPt);
+      } else {
+        streetPts[lastIdx] = alightPt;
+      }
+
+      transitStreetGeometryCache.set(cacheKey, streetPts);
+      return streetPts;
+    } catch (err: any) {
+      if (signal?.aborted) {
+        const abortErr = new Error('Aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      lastError = err;
+      if (attempt === 1) {
+        console.error('[SafePath MHD] Selhal výpočet reálné uliční OSRM geometrie pro MHD (pokus 1/2), spouštím retry:', err);
+      } else {
+        console.error('[SafePath MHD] Opakovaný pokus (retry) o získání uliční geometrie MHD z OSRM selhal:', err);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onParentAbort);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Nepodařilo se získat reálnou uliční geometrii MHD z OSRM.');
 }
 
 /**
@@ -359,7 +460,7 @@ function selectBestTransitStopPair(
       const hasDirectMetro = sharedLines.some((l) => l === 'A' || l === 'B' || l === 'C');
       const hasDirectLine = sharedLines.length > 0;
 
-      const corridorCoords = buildTransitCorridorGeometry(sItem.stop, eItem.stop, sharedLines);
+      const corridorCoords = buildTransitCorridorWaypoints(sItem.stop, eItem.stop, sharedLines);
       let corridorRideDist = 0;
       for (let i = 1; i < corridorCoords.length; i++) {
         corridorRideDist += getDistance(
@@ -533,11 +634,12 @@ export async function calculateTransitRoute(
 
   const { boardStop, alightStop, sharedLines } = selectedPair;
   const { lineLabel, lineColor, isMetro } = getPreferredLineAndColor(sharedLines, boardStop, alightStop);
-  const transitCoords = buildTransitCorridorGeometry(boardStop, alightStop, sharedLines);
+  const transitWaypoints = buildTransitCorridorWaypoints(boardStop, alightStop, sharedLines);
 
-  // Paralelní výpočet obou pěších úseků (Pěšky -> Nástupní zastávka, Výstupní zastávka -> Cíl)
-  const [walk1Res, walk2Res] = await Promise.all([
+  // Paralelní výpočet obou pěších úseků a husté reálné uliční geometrie MHD úseku přes OSRM waypointy
+  const [walk1Res, transitCoords, walk2Res] = await Promise.all([
     fetchOSRMRoute(startLat, startLng, boardStop.lat, boardStop.lng, safetyNodes, timeOfDay, profiles, activeMode, signal),
+    fetchTransitStreetGeometry(transitWaypoints, signal),
     fetchOSRMRoute(alightStop.lat, alightStop.lng, endLat, endLng, safetyNodes, timeOfDay, profiles, activeMode, signal)
   ]);
 
