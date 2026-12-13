@@ -272,9 +272,9 @@ export function Map(props: MapEngineProps) {
   const [minutesSinceLastSeen, setMinutesSinceLastSeen] = useState<number>(0);
   const [gpsTimedOut, setGpsTimedOut] = useState<boolean>(false);
 
-  // Po ~5 sekundách bez aktivní živé polohy přepnout stav „Čekám na polohu“ na klidný režim plánování
+  // Po ~5 sekundách bez aktivní GPS/živé polohy přepnout stav „Čekám na polohu“ na klidný režim plánování
   useEffect(() => {
-    if (childData) {
+    if (childData || props.userLocation) {
       setGpsTimedOut(false);
       return;
     }
@@ -283,7 +283,7 @@ export function Map(props: MapEngineProps) {
       setGpsTimedOut(true);
     }, 5000);
     return () => clearTimeout(timer);
-  }, [childData, pairedCode]);
+  }, [childData, props.userLocation, pairedCode]);
 
   const childDataRef = useRef(childData);
   childDataRef.current = childData;
@@ -1635,40 +1635,47 @@ export function Map(props: MapEngineProps) {
       )}
 
       {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování */}
-      {pairedCode && isParentMode && (
+      {isParentMode && (
         <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
-          <span className="relative flex h-2 w-2">
-            {!gpsTimedOut && !isHeartbeatLost && (
-              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${childData ? 'bg-lime-400' : 'bg-amber-400'} opacity-75`}></span>
-            )}
-            <span
-              className={`relative inline-flex rounded-full h-2 w-2 ${
-                isHeartbeatLost
-                  ? 'bg-slate-400'
-                  : childData
-                    ? 'bg-lime-500'
-                    : gpsTimedOut
-                      ? 'bg-sky-400'
-                      : 'bg-amber-500'
-              }`}
-            ></span>
-          </span>
-          <span
-            className={
-              isHeartbeatLost
-                ? 'text-slate-300'
-                : childData
-                  ? 'text-lime-300 font-bold'
-                  : gpsTimedOut
-                    ? 'text-slate-200 font-semibold'
-                    : 'text-amber-300'
-            }
-          >
-            {isHeartbeatLost ? 'Offline' : (childData ? 'Dítě sledováno' : (gpsTimedOut ? 'Režim plánování' : 'Čekám na polohu'))}
-          </span>
-          {!gpsTimedOut && (
-            <span className="text-slate-400 font-mono text-[10px]">({pairedCode})</span>
-          )}
+          {(() => {
+            const isPlanningIdle = !isHeartbeatLost && !childData && (gpsTimedOut || Boolean(props.userLocation));
+            return (
+              <>
+                <span className="relative flex h-2 w-2">
+                  {!isPlanningIdle && !isHeartbeatLost && (
+                    <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${childData ? 'bg-lime-400' : 'bg-amber-400'} opacity-75`}></span>
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                      isHeartbeatLost
+                        ? 'bg-slate-400'
+                        : childData
+                          ? 'bg-lime-500'
+                          : isPlanningIdle
+                            ? 'bg-sky-400'
+                            : 'bg-amber-500'
+                    }`}
+                  ></span>
+                </span>
+                <span
+                  className={
+                    isHeartbeatLost
+                      ? 'text-slate-300'
+                      : childData
+                        ? 'text-lime-300 font-bold'
+                        : isPlanningIdle
+                          ? 'text-slate-200 font-semibold'
+                          : 'text-amber-300'
+                  }
+                >
+                  {isHeartbeatLost ? 'Offline' : (childData ? 'Dítě sledováno' : (isPlanningIdle ? 'Režim plánování' : 'Čekám na polohu'))}
+                </span>
+                {pairedCode && !isPlanningIdle && (
+                  <span className="text-slate-400 font-mono text-[10px]">({pairedCode})</span>
+                )}
+              </>
+            );
+          })()}
 
           {childData?.battery !== undefined && (
             <span className={`text-[10px] font-mono px-1 py-0.5 rounded flex items-center gap-0.5 ${
@@ -1679,14 +1686,16 @@ export function Map(props: MapEngineProps) {
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowSafePassModal(true)}
-            className="ml-0.5 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors flex items-center gap-1 active:scale-95"
-            title="SafePass QR"
-          >
-            <span>🏷️</span> SafePass
-          </button>
+          {pairedCode && (
+            <button
+              type="button"
+              onClick={() => setShowSafePassModal(true)}
+              className="ml-0.5 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors flex items-center gap-1 active:scale-95"
+              title="SafePass QR"
+            >
+              <span>🏷️</span> SafePass
+            </button>
+          )}
         </div>
       )}
 
