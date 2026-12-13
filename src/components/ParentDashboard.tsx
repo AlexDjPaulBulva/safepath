@@ -339,7 +339,7 @@ export function ParentDashboard({
   const [fastestRoute, setFastestRoute] = useState<RouteResult | null>(null);
   const [showFastestRoute, setShowFastestRoute] = useState<boolean>(false);
   const [selectedRoute, setSelectedRoute] = useState<'A' | 'B' | 'C'>('A');
-  const [travelMode, setTravelMode] = useState<'walk' | 'transit'>('walk');
+  const [travelMode, setTravelMode] = useState<'walk' | 'transit'>('transit');
   const [transitRoute, setTransitRoute] = useState<TransitRouteResult | null>(null);
   const [safetyReveal, setSafetyReveal] = useState<SafetyReveal | null>(null);
   const [routeProximityPoint, setRouteProximityPoint] = useState<[number, number] | null>(null);

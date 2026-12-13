@@ -20,8 +20,7 @@ import { SafePassModal } from './SafePassModal';
 import { MapErrorBoundary, MapErrorFallback } from './MapErrorBoundary';
 import {
   renderRoute,
-  renderMultiWalkRoutes,
-  renderTransitRouteOverlay,
+  renderCombinedTransitRoute,
   clearTransitRouteOverlay,
   normalizeRouteCoords,
   stopRouteBreathing,
@@ -201,7 +200,57 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const corridorFeaturesRef = useRef<CorridorFeatureItem[]>([]);
   const corridorGeoFeaturesRef = useRef<Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }>>([]);
   const liveEntitiesRef = useRef<LiveEntityPoint[]>([]);
-  const transitOverlayRef = useRef<{ travelMode?: 'walk' | 'transit'; transitRoute?: TransitRouteResult | null }>({});
+  const transitOverlayRef = useRef<{
+    travelMode?: 'walk' | 'transit';
+    transitRoute?: TransitRouteResult | null;
+    startPoint?: { lat: number; lng: number } | null;
+    endPoint?: { lat: number; lng: number } | null;
+  }>({});
+
+  const syncRouteLayersOnMap = useCallback((map: maplibregl.Map, isPending: boolean = false) => {
+    const tOverlay = transitOverlayRef.current;
+    const tRoute = tOverlay.transitRoute;
+    const isTransitActive = Boolean(
+      tOverlay.travelMode === 'transit' &&
+      tRoute &&
+      !tRoute.isShortWalkFaster &&
+      tRoute.transitCoords.length >= 2
+    );
+
+    if (isTransitActive && tRoute) {
+      const w1 = normalizeRouteCoords(tRoute.walk1Coords || []);
+      const transit = normalizeRouteCoords(tRoute.transitCoords || []);
+      const w2 = normalizeRouteCoords(tRoute.walk2Coords || []);
+      const boardCoord: [number, number] = [tRoute.boardStop.lng, tRoute.boardStop.lat];
+      const alightCoord: [number, number] = [tRoute.alightStop.lng, tRoute.alightStop.lat];
+
+      if (tOverlay.startPoint && w1.length >= 1) w1[0] = [tOverlay.startPoint.lng, tOverlay.startPoint.lat];
+      if (w1.length >= 1) w1[w1.length - 1] = boardCoord;
+      if (transit.length >= 1) {
+        transit[0] = boardCoord;
+        transit[transit.length - 1] = alightCoord;
+      }
+      if (w2.length >= 1) w2[0] = alightCoord;
+      if (tOverlay.endPoint && w2.length >= 1) w2[w2.length - 1] = [tOverlay.endPoint.lng, tOverlay.endPoint.lat];
+
+      renderCombinedTransitRoute(map, {
+        walk1Coords: w1,
+        transitCoords: transit,
+        walk2Coords: w2,
+        stops: [
+          { lng: boardCoord[0], lat: boardCoord[1], label: `Nástup: ${tRoute.boardStop.name}`, kind: 'board' },
+          { lng: alightCoord[0], lat: alightCoord[1], label: `Výstup: ${tRoute.alightStop.name}`, kind: 'alight' }
+        ],
+        transitColor: tRoute.lineColor,
+        isPending
+      });
+      return;
+    }
+
+    clearTransitRouteOverlay(map);
+    const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2) ? validCoordsRef.current : [];
+    renderRoute(map, coords, isPending);
+  }, []);
   const activeHazardPopupRef = useRef<maplibregl.Popup | null>(null);
   const validCoordsRef = useRef<[number, number][]>([]);
   const clearCorridorElements = () => {
@@ -597,27 +646,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
-      const tOverlay = transitOverlayRef.current;
-      if (tOverlay.travelMode === 'transit' && tOverlay.transitRoute && !tOverlay.transitRoute.isShortWalkFaster && tOverlay.transitRoute.transitCoords.length >= 2) {
-        renderMultiWalkRoutes(map, [tOverlay.transitRoute.walk1Coords, tOverlay.transitRoute.walk2Coords]);
-        renderTransitRouteOverlay(
-          map,
-          tOverlay.transitRoute.transitCoords,
-          [
-            { lng: tOverlay.transitRoute.boardStop.lng, lat: tOverlay.transitRoute.boardStop.lat, label: `Nástup: ${tOverlay.transitRoute.boardStop.name}`, kind: 'board' },
-            { lng: tOverlay.transitRoute.alightStop.lng, lat: tOverlay.transitRoute.alightStop.lat, label: `Výstup: ${tOverlay.transitRoute.alightStop.name}`, kind: 'alight' }
-          ],
-          tOverlay.transitRoute.lineColor
-        );
-      } else {
-        clearTransitRouteOverlay(map);
-        const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
-          ? validCoordsRef.current
-          : (props.routeA?.geometry || activeRoute?.geometry || []);
-        if (coords && coords.length >= 2) {
-          renderRoute(map, coords);
-        }
-      }
+      syncRouteLayersOnMap(map, false);
       setIsMapLoaded(true);
     });
 
@@ -630,27 +659,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
-      const tOverlay = transitOverlayRef.current;
-      if (tOverlay.travelMode === 'transit' && tOverlay.transitRoute && !tOverlay.transitRoute.isShortWalkFaster && tOverlay.transitRoute.transitCoords.length >= 2) {
-        renderMultiWalkRoutes(map, [tOverlay.transitRoute.walk1Coords, tOverlay.transitRoute.walk2Coords]);
-        renderTransitRouteOverlay(
-          map,
-          tOverlay.transitRoute.transitCoords,
-          [
-            { lng: tOverlay.transitRoute.boardStop.lng, lat: tOverlay.transitRoute.boardStop.lat, label: `Nástup: ${tOverlay.transitRoute.boardStop.name}`, kind: 'board' },
-            { lng: tOverlay.transitRoute.alightStop.lng, lat: tOverlay.transitRoute.alightStop.lat, label: `Výstup: ${tOverlay.transitRoute.alightStop.name}`, kind: 'alight' }
-          ],
-          tOverlay.transitRoute.lineColor
-        );
-      } else {
-        clearTransitRouteOverlay(map);
-        const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
-          ? validCoordsRef.current
-          : (props.routeA?.geometry || activeRoute?.geometry || []);
-        if (coords && coords.length >= 2) {
-          renderRoute(map, coords);
-        }
-      }
+      syncRouteLayersOnMap(map, false);
     });
 
     // Ochrana stylu a vrstev trasy při změnách styledata (pouze pokud chybí základní vrstva – neopakuje se v cyklu)
@@ -692,12 +701,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       console.warn('SafePath: WebGL context obnoven, obnovuji styl a vrstvy...');
       resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
-      const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
-        ? validCoordsRef.current
-        : [];
-      if (coords.length >= 2) {
-        renderRoute(map, coords);
-      }
+      syncRouteLayersOnMap(map, false);
       drawFastestRoute(map);
     };
     canvas.addEventListener('webglcontextrestored', handleContextRestored);
@@ -896,7 +900,9 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
 
   transitOverlayRef.current = {
     travelMode: props.travelMode,
-    transitRoute: props.transitRoute
+    transitRoute: props.transitRoute,
+    startPoint: props.startPoint,
+    endPoint: props.endPoint
   };
 
   useLayoutEffect(() => {
@@ -904,42 +910,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     const map = mapRef.current;
     if (!map) return;
 
-    if (isMultiLegTransit && props.transitRoute) {
-      const w1 = normalizeRouteCoords(props.transitRoute.walk1Coords || []);
-      const w2 = normalizeRouteCoords(props.transitRoute.walk2Coords || []);
-      if (props.startPoint && w1.length >= 1) {
-        w1[0] = [props.startPoint.lng, props.startPoint.lat];
-      }
-      if (props.endPoint && w2.length >= 1) {
-        w2[w2.length - 1] = [props.endPoint.lng, props.endPoint.lat];
-      }
-      renderMultiWalkRoutes(map, [w1, w2], isRoutePending);
-      renderTransitRouteOverlay(
-        map,
-        props.transitRoute.transitCoords,
-        [
-          {
-            lng: props.transitRoute.boardStop.lng,
-            lat: props.transitRoute.boardStop.lat,
-            label: `Nástup: ${props.transitRoute.boardStop.name}`,
-            kind: 'board'
-          },
-          {
-            lng: props.transitRoute.alightStop.lng,
-            lat: props.transitRoute.alightStop.lat,
-            label: `Výstup: ${props.transitRoute.alightStop.name}`,
-            kind: 'alight'
-          }
-        ],
-        props.transitRoute.lineColor
-      );
-      return;
-    }
-
-    clearTransitRouteOverlay(map);
-    const coordsToRender = (validCoords && validCoords.length >= 2) ? validCoords : [];
-    renderRoute(map, coordsToRender, isRoutePending);
-  }, [validCoords, isRoutePending, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng]);
+    syncRouteLayersOnMap(map, isRoutePending);
+  }, [validCoords, isRoutePending, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng, syncRouteLayersOnMap]);
 
   // Chytré automatické přizpůsobení pohledu na každou novou trasu (~60–75 % viditelné plochy mapy)
   useEffect(() => {

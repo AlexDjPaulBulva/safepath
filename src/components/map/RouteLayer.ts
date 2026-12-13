@@ -4,6 +4,9 @@ import { ensureBaseStyleAndLayers } from './MapCore';
 export const TRANSIT_ROUTE_SOURCE_ID = 'transit-route-source';
 export const TRANSIT_ROUTE_CASING_LAYER_ID = 'transit-route-casing';
 export const TRANSIT_ROUTE_CORE_LAYER_ID = 'transit-route-core';
+export const TRANSIT_WALK2_SOURCE_ID = 'transit-walk2-source';
+export const TRANSIT_WALK2_GLOW_LAYER_ID = 'transit-walk2-glow';
+export const TRANSIT_WALK2_CORE_LAYER_ID = 'transit-walk2-core';
 export const TRANSIT_STOPS_SOURCE_ID = 'transit-stops-source';
 export const TRANSIT_STOPS_CIRCLE_LAYER_ID = 'transit-stops-circle';
 export const TRANSIT_STOPS_LABEL_LAYER_ID = 'transit-stops-label';
@@ -75,6 +78,7 @@ const DEFAULT_GLOW_BLUR = 0.4;
 const DEFAULT_CORE_OPACITY = 1.0;
 
 const lastRouteCoordsSignature = new WeakMap<maplibregl.Map, string>();
+const lastWalk2Signature = new WeakMap<maplibregl.Map, string>();
 const lastTransitSignature = new WeakMap<maplibregl.Map, string>();
 
 const PEDESTRIAN_GLOW_WIDTH_EXPR: maplibregl.ExpressionSpecification = [
@@ -123,19 +127,38 @@ function computeSegmentsSignature(segments: [number, number][][]): string {
     .join(';');
 }
 
+const ROUTE_LAYER_Z_ORDER = [
+  TRANSIT_ROUTE_CASING_LAYER_ID,
+  TRANSIT_ROUTE_CORE_LAYER_ID,
+  'safe-route-glow',
+  'safe-route-core',
+  TRANSIT_WALK2_GLOW_LAYER_ID,
+  TRANSIT_WALK2_CORE_LAYER_ID,
+  'safe-route-endpoints',
+  TRANSIT_STOPS_CIRCLE_LAYER_ID,
+  TRANSIT_STOPS_LABEL_LAYER_ID
+];
+
 function ensureRouteLayerOrder(map: maplibregl.Map): void {
   if (!map || !map.getStyle()) return;
   try {
+    const existing = ROUTE_LAYER_Z_ORDER.filter((id) => Boolean(map.getLayer(id)));
+    if (existing.length < 2) return;
     const layers = map.getStyle()?.layers || [];
-    const glowIdx = layers.findIndex((l) => l.id === 'safe-route-glow');
-    const coreIdx = layers.findIndex((l) => l.id === 'safe-route-core');
-    const endpointsIdx = layers.findIndex((l) => l.id === 'safe-route-endpoints');
-
-    if (glowIdx !== -1 && coreIdx !== -1 && coreIdx < glowIdx) {
-      map.moveLayer('safe-route-core');
+    let lastPos = -1;
+    let outOfOrder = false;
+    for (const id of existing) {
+      const idx = layers.findIndex((l) => l.id === id);
+      if (idx < lastPos) {
+        outOfOrder = true;
+        break;
+      }
+      lastPos = idx;
     }
-    if (endpointsIdx !== -1 && (endpointsIdx < glowIdx || endpointsIdx < coreIdx)) {
-      map.moveLayer('safe-route-endpoints');
+    if (outOfOrder) {
+      for (const id of existing) {
+        map.moveLayer(id);
+      }
     }
   } catch {
     // Ignorovat při přechodné změně stylu
@@ -145,6 +168,7 @@ function ensureRouteLayerOrder(map: maplibregl.Map): void {
 export function resetRouteRenderCache(map?: maplibregl.Map | null): void {
   if (map) {
     lastRouteCoordsSignature.delete(map);
+    lastWalk2Signature.delete(map);
     lastTransitSignature.delete(map);
   }
 }
@@ -152,26 +176,25 @@ export function resetRouteRenderCache(map?: maplibregl.Map | null): void {
 export function ensureRouteVisibilityAndIcons(map?: maplibregl.Map | null): void {
   if (!map || !map.getStyle()) return;
   try {
-    let repaired = false;
-    const layers = map.getStyle()?.layers || [];
-    const glowIdx = layers.findIndex((l) => l.id === 'safe-route-glow');
-    const coreIdx = layers.findIndex((l) => l.id === 'safe-route-core');
-    const endpointsIdx = layers.findIndex((l) => l.id === 'safe-route-endpoints');
-    if (
-      (glowIdx !== -1 && coreIdx !== -1 && coreIdx < glowIdx) ||
-      (endpointsIdx !== -1 && (endpointsIdx < glowIdx || endpointsIdx < coreIdx))
-    ) {
-      ensureRouteLayerOrder(map);
-      repaired = true;
-    }
+    ensureRouteLayerOrder(map);
 
-    if (map.getLayer('safe-route-core') && map.getLayoutProperty('safe-route-core', 'visibility') !== 'visible') {
-      map.setLayoutProperty('safe-route-core', 'visibility', 'visible');
-      repaired = true;
-    }
-    if (map.getLayer('safe-route-endpoints') && map.getLayoutProperty('safe-route-endpoints', 'visibility') !== 'visible') {
-      map.setLayoutProperty('safe-route-endpoints', 'visibility', 'visible');
-      repaired = true;
+    const layersToEnsure = [
+      'safe-route-glow',
+      'safe-route-core',
+      TRANSIT_WALK2_GLOW_LAYER_ID,
+      TRANSIT_WALK2_CORE_LAYER_ID,
+      'safe-route-endpoints',
+      TRANSIT_ROUTE_CASING_LAYER_ID,
+      TRANSIT_ROUTE_CORE_LAYER_ID,
+      TRANSIT_STOPS_CIRCLE_LAYER_ID,
+      TRANSIT_STOPS_LABEL_LAYER_ID
+    ];
+    let repaired = false;
+    for (const layerId of layersToEnsure) {
+      if (map.getLayer(layerId) && map.getLayoutProperty(layerId, 'visibility') !== 'visible') {
+        map.setLayoutProperty(layerId, 'visibility', 'visible');
+        repaired = true;
+      }
     }
     if (repaired) {
       map.triggerRepaint();
@@ -212,6 +235,12 @@ export function stopRouteBreathing(map?: maplibregl.Map | null) {
       }
       if (targetMap.getLayer('safe-route-core')) {
         targetMap.setPaintProperty('safe-route-core', 'line-opacity', DEFAULT_CORE_OPACITY);
+      }
+      if (targetMap.getLayer(TRANSIT_WALK2_GLOW_LAYER_ID)) {
+        targetMap.setPaintProperty(TRANSIT_WALK2_GLOW_LAYER_ID, 'line-opacity', DEFAULT_GLOW_OPACITY);
+      }
+      if (targetMap.getLayer(TRANSIT_WALK2_CORE_LAYER_ID)) {
+        targetMap.setPaintProperty(TRANSIT_WALK2_CORE_LAYER_ID, 'line-opacity', DEFAULT_CORE_OPACITY);
       }
     } catch {
       // Ignorovat při změně stylu
@@ -287,12 +316,135 @@ export function isRouteBreathing(): boolean {
 }
 
 /**
+ * Sdílený pomocník pro vytvoření/aktualizaci jedné samostatné GeoJSON pěší vrstvy (zelená tečkovaná čára + bílý podklad).
+ */
+function ensureDottedWalkSegmentLayers(
+  map: maplibregl.Map,
+  sourceId: string,
+  glowLayerId: string,
+  coreLayerId: string,
+  geojsonData: GeoJSON.FeatureCollection<GeoJSON.LineString>,
+  glowOpacity: number,
+  coreOpacity: number,
+  needsDataUpdate: boolean
+): void {
+  if (needsDataUpdate) {
+    const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
+    if (!source) {
+      map.addSource(sourceId, { type: 'geojson', data: geojsonData });
+    } else {
+      source.setData(geojsonData);
+    }
+  }
+
+  if (!map.getLayer(glowLayerId)) {
+    map.addLayer({
+      id: glowLayerId,
+      type: 'line',
+      source: sourceId,
+      layout: {
+        'line-join': 'round',
+        'line-cap': 'round',
+        'visibility': 'visible'
+      },
+      paint: {
+        'line-color': '#ffffff',
+        'line-opacity': glowOpacity,
+        'line-blur': DEFAULT_GLOW_BLUR,
+        'line-width': PEDESTRIAN_GLOW_WIDTH_EXPR
+      }
+    });
+  } else {
+    if (map.getLayoutProperty(glowLayerId, 'visibility') !== 'visible') {
+      map.setLayoutProperty(glowLayerId, 'visibility', 'visible');
+    }
+    map.setPaintProperty(glowLayerId, 'line-opacity', glowOpacity);
+  }
+
+  const existingCore = map.getLayer(coreLayerId);
+  if (existingCore && existingCore.type !== 'line') {
+    map.removeLayer(coreLayerId);
+  }
+
+  if (!map.getLayer(coreLayerId)) {
+    map.addLayer({
+      id: coreLayerId,
+      type: 'line',
+      source: sourceId,
+      layout: {
+        'line-join': 'round',
+        'line-cap': 'round',
+        'visibility': 'visible'
+      },
+      paint: {
+        'line-color': '#059669',
+        'line-width': PEDESTRIAN_DASH_WIDTH_EXPR,
+        'line-dasharray': [0.05, 1.65],
+        'line-opacity': coreOpacity
+      }
+    });
+  } else {
+    if (map.getLayoutProperty(coreLayerId, 'visibility') !== 'visible') {
+      map.setLayoutProperty(coreLayerId, 'visibility', 'visible');
+    }
+    map.setPaintProperty(coreLayerId, 'line-opacity', coreOpacity);
+  }
+}
+
+function upsertEndpointsLayer(
+  map: maplibregl.Map,
+  endpointsData: GeoJSON.FeatureCollection<GeoJSON.Point>,
+  coreOpacity: number,
+  needsDataUpdate: boolean
+): void {
+  if (needsDataUpdate) {
+    const endpointsSource = map.getSource('safe-route-endpoints-source') as maplibregl.GeoJSONSource | undefined;
+    if (!endpointsSource) {
+      map.addSource('safe-route-endpoints-source', { type: 'geojson', data: endpointsData });
+    } else {
+      endpointsSource.setData(endpointsData);
+    }
+  }
+
+  const existingEndpoints = map.getLayer('safe-route-endpoints');
+  if (existingEndpoints && existingEndpoints.type !== 'circle') {
+    map.removeLayer('safe-route-endpoints');
+  }
+
+  if (!map.getLayer('safe-route-endpoints')) {
+    map.addLayer({
+      id: 'safe-route-endpoints',
+      type: 'circle',
+      source: 'safe-route-endpoints-source',
+      layout: {
+        'visibility': 'visible'
+      },
+      paint: {
+        'circle-color': '#059669',
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2,
+        'circle-radius': PEDESTRIAN_ENDPOINT_RADIUS_EXPR,
+        'circle-opacity': coreOpacity,
+        'circle-stroke-opacity': coreOpacity
+      }
+    });
+  } else {
+    if (map.getLayoutProperty('safe-route-endpoints', 'visibility') !== 'visible') {
+      map.setLayoutProperty('safe-route-endpoints', 'visibility', 'visible');
+    }
+    map.setPaintProperty('safe-route-endpoints', 'circle-opacity', coreOpacity);
+    map.setPaintProperty('safe-route-endpoints', 'circle-stroke-opacity', coreOpacity);
+  }
+}
+
+/**
  * Sdílený GPU renderer pěší trasy (čistá `line` vrstva s `line-dasharray` a `line-cap: 'round'` bez těžkého `symbol` workeru).
  */
 function applyWalkSegments(
   map: maplibregl.Map,
   walkSegments: [number, number][][],
-  isPending: boolean = false
+  isPending: boolean = false,
+  endpointPointsOverride?: [number, number][]
 ) {
   if (!map) return;
 
@@ -324,7 +476,7 @@ function applyWalkSegments(
 
   if (!map.getStyle()) {
     map.once('load', () => {
-      applyWalkSegments(map, validSegments, isPending);
+      applyWalkSegments(map, validSegments, isPending, endpointPointsOverride);
     });
     return;
   }
@@ -332,7 +484,7 @@ function applyWalkSegments(
   ensureBaseStyleAndLayers(map);
   stopRouteBreathing(map);
 
-  const nextSignature = computeSegmentsSignature(validSegments);
+  const nextSignature = `${computeSegmentsSignature(validSegments)}__ep:${(endpointPointsOverride || []).map(p => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join('|')}`;
   const sourcesExist = Boolean(map.getSource('safe-route-source') && map.getSource('safe-route-endpoints-source'));
   const needsDataUpdate = !sourcesExist || lastRouteCoordsSignature.get(map) !== nextSignature;
   lastRouteCoordsSignature.set(map, nextSignature);
@@ -350,18 +502,28 @@ function applyWalkSegments(
   };
 
   const endpointFeatures: GeoJSON.Feature<GeoJSON.Point>[] = [];
-  validSegments.forEach((seg, segIdx) => {
-    endpointFeatures.push({
-      type: 'Feature',
-      properties: { kind: `start_${segIdx}` },
-      geometry: { type: 'Point', coordinates: seg[0] }
+  if (endpointPointsOverride && endpointPointsOverride.length > 0) {
+    endpointPointsOverride.forEach((pt, idx) => {
+      endpointFeatures.push({
+        type: 'Feature',
+        properties: { kind: idx === 0 ? 'start' : 'end' },
+        geometry: { type: 'Point', coordinates: pt }
+      });
     });
-    endpointFeatures.push({
-      type: 'Feature',
-      properties: { kind: `end_${segIdx}` },
-      geometry: { type: 'Point', coordinates: seg[seg.length - 1] }
+  } else {
+    validSegments.forEach((seg, segIdx) => {
+      endpointFeatures.push({
+        type: 'Feature',
+        properties: { kind: `start_${segIdx}` },
+        geometry: { type: 'Point', coordinates: seg[0] }
+      });
+      endpointFeatures.push({
+        type: 'Feature',
+        properties: { kind: `end_${segIdx}` },
+        geometry: { type: 'Point', coordinates: seg[seg.length - 1] }
+      });
     });
-  });
+  }
 
   const endpointsData: GeoJSON.FeatureCollection<GeoJSON.Point> = {
     type: 'FeatureCollection',
@@ -369,110 +531,20 @@ function applyWalkSegments(
   };
 
   try {
-    if (needsDataUpdate) {
-      const source = map.getSource('safe-route-source') as maplibregl.GeoJSONSource | undefined;
-      if (!source) {
-        map.addSource('safe-route-source', { type: 'geojson', data: geojsonData });
-      } else {
-        source.setData(geojsonData);
-      }
-
-      const endpointsSource = map.getSource('safe-route-endpoints-source') as maplibregl.GeoJSONSource | undefined;
-      if (!endpointsSource) {
-        map.addSource('safe-route-endpoints-source', { type: 'geojson', data: endpointsData });
-      } else {
-        endpointsSource.setData(endpointsData);
-      }
-    }
-
     const glowOpacity = isPending ? 0.50 : DEFAULT_GLOW_OPACITY;
     const coreOpacity = isPending ? 0.72 : DEFAULT_CORE_OPACITY;
 
-    // 1. Jemné bílé halo pod zelenou tečkovanou čarou
-    if (!map.getLayer('safe-route-glow')) {
-      map.addLayer({
-        id: 'safe-route-glow',
-        type: 'line',
-        source: 'safe-route-source',
-        layout: {
-          'line-join': 'round',
-          'line-cap': 'round',
-          'visibility': 'visible'
-        },
-        paint: {
-          'line-color': '#ffffff',
-          'line-opacity': glowOpacity,
-          'line-blur': DEFAULT_GLOW_BLUR,
-          'line-width': PEDESTRIAN_GLOW_WIDTH_EXPR
-        }
-      });
-    } else {
-      if (map.getLayoutProperty('safe-route-glow', 'visibility') !== 'visible') {
-        map.setLayoutProperty('safe-route-glow', 'visibility', 'visible');
-      }
-      map.setPaintProperty('safe-route-glow', 'line-opacity', glowOpacity);
-    }
-
-    // 2. Čistě GPU tečkovaná pěší vrstva (line + line-cap: round + line-dasharray — násobně rychlejší na mobilu než symbol vrstva)
-    const existingCore = map.getLayer('safe-route-core');
-    if (existingCore && existingCore.type !== 'line') {
-      map.removeLayer('safe-route-core');
-    }
-
-    if (!map.getLayer('safe-route-core')) {
-      map.addLayer({
-        id: 'safe-route-core',
-        type: 'line',
-        source: 'safe-route-source',
-        layout: {
-          'line-join': 'round',
-          'line-cap': 'round',
-          'visibility': 'visible'
-        },
-        paint: {
-          'line-color': '#059669',
-          'line-width': PEDESTRIAN_DASH_WIDTH_EXPR,
-          'line-dasharray': [0.05, 1.65],
-          'line-opacity': coreOpacity
-        }
-      });
-    } else {
-      if (map.getLayoutProperty('safe-route-core', 'visibility') !== 'visible') {
-        map.setLayoutProperty('safe-route-core', 'visibility', 'visible');
-      }
-      map.setPaintProperty('safe-route-core', 'line-opacity', coreOpacity);
-    }
-
-    // 3. Přesné koncové tečky na bodech • START a • CÍL
-    const existingEndpoints = map.getLayer('safe-route-endpoints');
-    if (existingEndpoints && existingEndpoints.type !== 'circle') {
-      map.removeLayer('safe-route-endpoints');
-    }
-
-    if (!map.getLayer('safe-route-endpoints')) {
-      map.addLayer({
-        id: 'safe-route-endpoints',
-        type: 'circle',
-        source: 'safe-route-endpoints-source',
-        layout: {
-          'visibility': 'visible'
-        },
-        paint: {
-          'circle-color': '#059669',
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2,
-          'circle-radius': PEDESTRIAN_ENDPOINT_RADIUS_EXPR,
-          'circle-opacity': coreOpacity,
-          'circle-stroke-opacity': coreOpacity
-        }
-      });
-    } else {
-      if (map.getLayoutProperty('safe-route-endpoints', 'visibility') !== 'visible') {
-        map.setLayoutProperty('safe-route-endpoints', 'visibility', 'visible');
-      }
-      map.setPaintProperty('safe-route-endpoints', 'circle-opacity', coreOpacity);
-      map.setPaintProperty('safe-route-endpoints', 'circle-stroke-opacity', coreOpacity);
-    }
+    ensureDottedWalkSegmentLayers(
+      map,
+      'safe-route-source',
+      'safe-route-glow',
+      'safe-route-core',
+      geojsonData,
+      glowOpacity,
+      coreOpacity,
+      needsDataUpdate
+    );
+    upsertEndpointsLayer(map, endpointsData, coreOpacity, needsDataUpdate);
 
     ensureRouteLayerOrder(map);
     map.triggerRepaint();
@@ -505,28 +577,29 @@ export interface TransitStopOverlayPoint {
 }
 
 /**
- * Vyčistí vrstvu úseku MHD a nástupních/výstupních zastávek.
+ * Vyčistí vrstvu úseku MHD, 2. pěší úsek i štítky zastávek.
  */
 export function clearTransitRouteOverlay(map?: maplibregl.Map | null): void {
   if (!map || !map.getStyle()) return;
-  if (lastTransitSignature.get(map) === 'empty') return;
+  const alreadyEmpty = lastTransitSignature.get(map) === 'empty' && lastWalk2Signature.get(map) === 'empty';
+  if (alreadyEmpty) return;
   lastTransitSignature.set(map, 'empty');
+  lastWalk2Signature.set(map, 'empty');
   try {
+    const emptyFc: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
     const routeSrc = map.getSource(TRANSIT_ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-    if (routeSrc) {
-      routeSrc.setData({ type: 'FeatureCollection', features: [] });
-    }
+    if (routeSrc) routeSrc.setData(emptyFc);
+    const walk2Src = map.getSource(TRANSIT_WALK2_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (walk2Src) walk2Src.setData(emptyFc);
     const stopsSrc = map.getSource(TRANSIT_STOPS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-    if (stopsSrc) {
-      stopsSrc.setData({ type: 'FeatureCollection', features: [] });
-    }
+    if (stopsSrc) stopsSrc.setData(emptyFc);
   } catch {
     // Ignorovat při přechodném stavu mapy
   }
 }
 
 /**
- * Vykreslí GPU vrstvy úseku jízdy MHD (plná barevná linka + označené kruhy a popisky nástupní/výstupní zastávky).
+ * Vykreslí GPU vrstvy úseku jízdy MHD (plná modrá linka s bílým lemem + kruhy a popisky nástupní/výstupní zastávky).
  */
 export function renderTransitRouteOverlay(
   map: maplibregl.Map,
@@ -598,10 +671,12 @@ export function renderTransitRouteOverlay(
         },
         paint: {
           'line-color': '#ffffff',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 6.5, 13, 8.5, 16, 11],
-          'line-opacity': 0.95
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7.0, 13, 9.0, 16, 11.5],
+          'line-opacity': 0.96
         }
       });
+    } else if (map.getLayoutProperty(TRANSIT_ROUTE_CASING_LAYER_ID, 'visibility') !== 'visible') {
+      map.setLayoutProperty(TRANSIT_ROUTE_CASING_LAYER_ID, 'visibility', 'visible');
     }
 
     if (!map.getLayer(TRANSIT_ROUTE_CORE_LAYER_ID)) {
@@ -616,10 +691,12 @@ export function renderTransitRouteOverlay(
         },
         paint: {
           'line-color': ['coalesce', ['get', 'color'], '#2563eb'],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.0, 13, 5.5, 16, 7.2],
-          'line-opacity': 0.95
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.2, 13, 5.8, 16, 7.5],
+          'line-opacity': 0.98
         }
       });
+    } else if (map.getLayoutProperty(TRANSIT_ROUTE_CORE_LAYER_ID, 'visibility') !== 'visible') {
+      map.setLayoutProperty(TRANSIT_ROUTE_CORE_LAYER_ID, 'visibility', 'visible');
     }
 
     if (!map.getLayer(TRANSIT_STOPS_CIRCLE_LAYER_ID)) {
@@ -627,13 +704,16 @@ export function renderTransitRouteOverlay(
         id: TRANSIT_STOPS_CIRCLE_LAYER_ID,
         type: 'circle',
         source: TRANSIT_STOPS_SOURCE_ID,
+        layout: { 'visibility': 'visible' },
         paint: {
-          'circle-radius': 7,
+          'circle-radius': 7.5,
           'circle-color': '#ffffff',
           'circle-stroke-width': 3.5,
           'circle-stroke-color': ['coalesce', ['get', 'color'], '#2563eb']
         }
       });
+    } else if (map.getLayoutProperty(TRANSIT_STOPS_CIRCLE_LAYER_ID, 'visibility') !== 'visible') {
+      map.setLayoutProperty(TRANSIT_STOPS_CIRCLE_LAYER_ID, 'visibility', 'visible');
     }
 
     if (!map.getLayer(TRANSIT_STOPS_LABEL_LAYER_ID)) {
@@ -648,7 +728,8 @@ export function renderTransitRouteOverlay(
           'text-offset': [0, 1.35],
           'text-anchor': 'top',
           'text-allow-overlap': true,
-          'text-ignore-placement': true
+          'text-ignore-placement': true,
+          'visibility': 'visible'
         },
         paint: {
           'text-color': '#0f172a',
@@ -656,11 +737,90 @@ export function renderTransitRouteOverlay(
           'text-halo-width': 2.2
         }
       });
+    } else if (map.getLayoutProperty(TRANSIT_STOPS_LABEL_LAYER_ID, 'visibility') !== 'visible') {
+      map.setLayoutProperty(TRANSIT_STOPS_LABEL_LAYER_ID, 'visibility', 'visible');
     }
 
+    ensureRouteLayerOrder(map);
     map.triggerRepaint();
   } catch (err) {
     console.warn('RouteLayer: Chyba při vykreslení MHD trasy:', err);
+  }
+}
+
+/**
+ * Striktně rozdělí a vykreslí kombinovanou trasu ve 3 na sebe navazujících samostatných GeoJSON segmentech bez překryvu:
+ * 1) safe-route-source: zelený tečkovaný pěší úsek START -> nástupní zastávka
+ * 2) transit-route-source: plná modrá čára MHD s bílým lemem nástupní -> výstupní zastávka
+ * 3) transit-walk2-source: zelený tečkovaný pěší úsek výstupní zastávka -> CÍL
+ */
+export function renderCombinedTransitRoute(
+  map: maplibregl.Map,
+  params: {
+    walk1Coords: [number, number][];
+    transitCoords: [number, number][];
+    walk2Coords: [number, number][];
+    stops: TransitStopOverlayPoint[];
+    transitColor?: string;
+    isPending?: boolean;
+  }
+): void {
+  if (!map || !map.getStyle()) return;
+
+  const w1 = normalizeRouteCoords(params.walk1Coords || []);
+  const w2 = normalizeRouteCoords(params.walk2Coords || []);
+  const transit = normalizeRouteCoords(params.transitCoords || []);
+  const isPending = Boolean(params.isPending);
+  const transitColor = params.transitColor || '#2563eb';
+
+  // Segment 1 (START -> nástupní zastávka) na safe-route-source, koncové body jen pro START a CÍL
+  const outerEndpoints: [number, number][] = [];
+  if (w1.length >= 1) outerEndpoints.push(w1[0]);
+  if (w2.length >= 1) outerEndpoints.push(w2[w2.length - 1]);
+
+  if (w1.length >= 2) {
+    applyWalkSegments(map, [w1], isPending, outerEndpoints);
+  } else {
+    applyWalkSegments(map, [], isPending);
+  }
+
+  // Segment 2 (nástupní zastávka -> výstupní zastávka) plnou modrou linkou na transit-route-source
+  renderTransitRouteOverlay(map, transit, params.stops, transitColor);
+
+  // Segment 3 (výstupní zastávka -> CÍL) na samostatném transit-walk2-source
+  const glowOpacity = isPending ? 0.50 : DEFAULT_GLOW_OPACITY;
+  const coreOpacity = isPending ? 0.72 : DEFAULT_CORE_OPACITY;
+  const walk2Fc: GeoJSON.FeatureCollection<GeoJSON.LineString> = w2.length >= 2
+    ? {
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          properties: { segmentIndex: 1 },
+          geometry: { type: 'LineString', coordinates: w2 }
+        }]
+      }
+    : { type: 'FeatureCollection', features: [] };
+
+  const w2Sig = w2.length >= 2 ? computeSegmentsSignature([w2]) : 'empty';
+  const w2SrcExists = Boolean(map.getSource(TRANSIT_WALK2_SOURCE_ID));
+  const w2NeedsUpdate = !w2SrcExists || lastWalk2Signature.get(map) !== w2Sig;
+  lastWalk2Signature.set(map, w2Sig);
+
+  try {
+    ensureDottedWalkSegmentLayers(
+      map,
+      TRANSIT_WALK2_SOURCE_ID,
+      TRANSIT_WALK2_GLOW_LAYER_ID,
+      TRANSIT_WALK2_CORE_LAYER_ID,
+      walk2Fc,
+      glowOpacity,
+      coreOpacity,
+      w2NeedsUpdate
+    );
+    ensureRouteLayerOrder(map);
+    map.triggerRepaint();
+  } catch (err) {
+    console.warn('RouteLayer: Chyba při vykreslení 2. pěšího úseku MHD trasy:', err);
   }
 }
 

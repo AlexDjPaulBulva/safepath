@@ -1,4 +1,4 @@
-import { PRAGUE_TRANSIT_STOPS, PragueTransitStop } from '../data/pragueTransitStops';
+import { LINE_STOP_SEQUENCES, PRAGUE_TRANSIT_STOPS, PragueTransitStop } from '../data/pragueTransitStops';
 import { getDistance } from './safety-engine';
 import { SafetyFeature } from './opendata';
 import { fetchOSRMRoute, RouteResult } from './routing';
@@ -30,10 +30,12 @@ export interface TransitRouteResult {
   totalCamerasOnStops: number;
 }
 
-const SHORT_WALK_THRESHOLD_METERS = 600;
+const SHORT_WALK_THRESHOLD_METERS = 520;
 const WALK_SPEED_KMH = 4.5;
 const METRO_SPEED_KMH = 33;
 const SURFACE_TRANSIT_SPEED_KMH = 22;
+const TRANSIT_LINE_BLUE = '#2563eb';
+const STOP_BY_ID = new Map(PRAGUE_TRANSIT_STOPS.map((stop) => [stop.id, stop]));
 
 function toWalkMinutes(meters: number): number {
   const mPerMin = (WALK_SPEED_KMH * 1000) / 60;
@@ -49,7 +51,7 @@ function getPreferredLineAndColor(sharedLines: string[], boardStop: PragueTransi
   if (metroLine) {
     return {
       lineLabel: `Metro ${metroLine}`,
-      lineColor: metroLine === 'C' ? '#dc2626' : '#2563eb',
+      lineColor: TRANSIT_LINE_BLUE,
       isMetro: true
     };
   }
@@ -59,7 +61,7 @@ function getPreferredLineAndColor(sharedLines: string[], boardStop: PragueTransi
     const prefix = boardStop.type === 'bus' && alightStop.type === 'bus' ? 'Bus' : 'Tram';
     return {
       lineLabel: `${prefix} ${shown}`,
-      lineColor: '#2563eb',
+      lineColor: TRANSIT_LINE_BLUE,
       isMetro: false
     };
   }
@@ -67,60 +69,105 @@ function getPreferredLineAndColor(sharedLines: string[], boardStop: PragueTransi
   if (boardStop.type === 'metro' || alightStop.type === 'metro') {
     return {
       lineLabel: 'Metro / přestup MHD',
-      lineColor: '#2563eb',
+      lineColor: TRANSIT_LINE_BLUE,
       isMetro: true
     };
   }
 
   return {
     lineLabel: 'Tramvaj / Bus MHD',
-    lineColor: '#2563eb',
+    lineColor: TRANSIT_LINE_BLUE,
     isMetro: false
   };
 }
 
 /**
- * Sestaví průběžnou trasu MHD přes známé pražské zastávky na sdílené lince,
- * příp. dotáže OSRM uliční síť u povrchové dopravy pro reálný průběh po komunikacích.
+ * Odstraní případné ostré zpětné smyčky a zdvojené vrcholy v geometrii koridoru MHD.
  */
-async function buildTransitCorridorGeometry(
+function sanitizeCorridorNoLoops(
+  rawPts: [number, number][],
+  boardPt: [number, number],
+  alightPt: [number, number]
+): [number, number][] {
+  const pts: [number, number][] = [boardPt];
+  for (const p of rawPts) {
+    if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+    const prev = pts[pts.length - 1];
+    if (getDistance(prev[0], prev[1], p[0], p[1]) > 15 && getDistance(p[0], p[1], alightPt[0], alightPt[1]) > 15) {
+      pts.push(p);
+    }
+  }
+  pts.push(alightPt);
+
+  // Vynecháme jakýkoli mezilehlý bod, který by vytvářel ostrý návrat / smyčku (cos < -0.25)
+  if (pts.length <= 2) return pts;
+  const cleaned: [number, number][] = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = cleaned[cleaned.length - 1];
+    const b = pts[i];
+    const c = pts[i + 1];
+    const v1x = b[1] - a[1];
+    const v1y = b[0] - a[0];
+    const v2x = c[1] - b[1];
+    const v2y = c[0] - b[0];
+    const len1 = Math.hypot(v1x, v1y);
+    const len2 = Math.hypot(v2x, v2y);
+    if (len1 > 0 && len2 > 0) {
+      const cos = (v1x * v2x + v1y * v2y) / (len1 * len2);
+      if (cos < -0.25) {
+        continue;
+      }
+    }
+    cleaned.push(b);
+  }
+  cleaned.push(alightPt);
+  return cleaned;
+}
+
+/**
+ * Sestaví plynulou přímou trasu MHD přes uspořádanou sekvenci zastávek sdílené linky
+ * bez automobilového routování v jednosměrkách a bez smyček do vedlejších bloků.
+ */
+function buildTransitCorridorGeometry(
   boardStop: PragueTransitStop,
   alightStop: PragueTransitStop,
-  sharedLines: string[],
-  isMetro: boolean,
-  signal?: AbortSignal
-): Promise<[number, number][]> {
-  // Pro tramvaj / autobus zkusíme rychlou trasu po silniční síti OSRM (timeout 1400 ms)
-  if (!isMetro) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 1400);
-    const onParentAbort = () => controller.abort();
-    signal?.addEventListener('abort', onParentAbort, { once: true });
+  sharedLines: string[]
+): [number, number][] {
+  const boardPt: [number, number] = [boardStop.lat, boardStop.lng];
+  const alightPt: [number, number] = [alightStop.lat, alightStop.lng];
 
-    try {
-      const url = `https://router.project-osrm.org/route/v1/driving/${boardStop.lng},${boardStop.lat};${alightStop.lng},${alightStop.lat}?overview=full&geometries=geojson`;
-      const res = await fetch(url, { signal: controller.signal });
-      if (res.ok) {
-        const data = await res.json();
-        const rawCoords = data?.routes?.[0]?.geometry?.coordinates;
-        if (Array.isArray(rawCoords) && rawCoords.length >= 2) {
-          const pts: [number, number][] = rawCoords.map(([lng, lat]: [number, number]) => [lat, lng]);
-          pts[0] = [boardStop.lat, boardStop.lng];
-          pts[pts.length - 1] = [alightStop.lat, alightStop.lng];
-          return pts;
-        }
+  // 1. Hledáme přesnou kolejovou/linkovou sekvenci ze známých pražských linek (nejkratší počet mezizastávek)
+  let bestChain: [number, number][] | null = null;
+  let bestHopCount = Infinity;
+
+  for (const line of sharedLines) {
+    const seq = LINE_STOP_SEQUENCES[line];
+    if (!seq) continue;
+    const idxBoard = seq.indexOf(boardStop.id);
+    const idxAlight = seq.indexOf(alightStop.id);
+    if (idxBoard === -1 || idxAlight === -1 || idxBoard === idxAlight) continue;
+
+    const hopCount = Math.abs(idxAlight - idxBoard);
+    if (hopCount < bestHopCount) {
+      bestHopCount = hopCount;
+      const step = idxBoard < idxAlight ? 1 : -1;
+      const chain: [number, number][] = [];
+      for (let i = idxBoard; ; i += step) {
+        const s = STOP_BY_ID.get(seq[i]);
+        if (s) chain.push([s.lat, s.lng]);
+        if (i === idxAlight) break;
       }
-    } catch {
-      // Plynulý fallback na řetězec zastávek níže
-    } finally {
-      clearTimeout(timeoutId);
-      signal?.removeEventListener('abort', onParentAbort);
+      bestChain = chain;
     }
   }
 
-  // Geometrie podél mezilehlých zastávek sdílené linky (metro i fallback tram/bus)
+  if (bestChain && bestChain.length >= 2) {
+    return sanitizeCorridorNoLoops(bestChain, boardPt, alightPt);
+  }
+
+  // 2. Fallback pro nepárovou nebo přímou spojnici: pouze monotónně ležící mezizastávky bez smyček
   const primaryLine = sharedLines[0];
-  const corridorPts: [number, number][] = [[boardStop.lat, boardStop.lng]];
+  const corridorPts: [number, number][] = [boardPt];
 
   if (primaryLine) {
     const totalSegDist = getDistance(boardStop.lat, boardStop.lng, alightStop.lat, alightStop.lng);
@@ -146,8 +193,67 @@ async function buildTransitCorridorGeometry(
     }
   }
 
-  corridorPts.push([alightStop.lat, alightStop.lng]);
-  return corridorPts;
+  corridorPts.push(alightPt);
+  return sanitizeCorridorNoLoops(corridorPts, boardPt, alightPt);
+}
+
+/**
+ * Ukotví pěší úsek přesně na souřadnice startu/zastávky/cíle a ořízne drobné koncové přestřely u zastávky.
+ */
+function anchorWalkSegmentToStop(
+  rawGeom: [number, number][],
+  exactStart: [number, number],
+  exactEnd: [number, number],
+  mode: 'to-board-stop' | 'from-alight-stop'
+): [number, number][] {
+  const pts: [number, number][] = Array.isArray(rawGeom)
+    ? rawGeom
+        .filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        .map(([lat, lng]) => [lat, lng] as [number, number])
+    : [];
+
+  if (pts.length === 0) {
+    return [exactStart, exactEnd];
+  }
+
+  if (mode === 'to-board-stop') {
+    // Ořízneme koncový přestřel za nástupní zastávkou (max posledních 3 bodů do 80 m od zastávky)
+    while (pts.length > 2 && pts.length >= 3) {
+      const n = pts.length;
+      const distPrev = getDistance(pts[n - 2][0], pts[n - 2][1], exactEnd[0], exactEnd[1]);
+      const distLast = getDistance(pts[n - 1][0], pts[n - 1][1], exactEnd[0], exactEnd[1]);
+      if (distPrev < 85 && distPrev < distLast) {
+        pts.pop();
+        continue;
+      }
+      break;
+    }
+    pts[0] = exactStart;
+    if (getDistance(pts[pts.length - 1][0], pts[pts.length - 1][1], exactEnd[0], exactEnd[1]) > 1) {
+      pts.push(exactEnd);
+    } else {
+      pts[pts.length - 1] = exactEnd;
+    }
+    return pts;
+  }
+
+  // Ořízneme počáteční přestřel před výstupní zastávkou (max prvních 3 bodů do 85 m od zastávky)
+  while (pts.length > 2) {
+    const distFirst = getDistance(pts[0][0], pts[0][1], exactStart[0], exactStart[1]);
+    const distSecond = getDistance(pts[1][0], pts[1][1], exactStart[0], exactStart[1]);
+    if (distSecond < 85 && distSecond < distFirst) {
+      pts.shift();
+      continue;
+    }
+    break;
+  }
+  if (getDistance(pts[0][0], pts[0][1], exactStart[0], exactStart[1]) > 1) {
+    pts.unshift(exactStart);
+  } else {
+    pts[0] = exactStart;
+  }
+  pts[pts.length - 1] = exactEnd;
+  return pts;
 }
 
 /**
@@ -242,7 +348,7 @@ export async function calculateTransitRoute(
 
   const directMeters = getDistance(startLat, startLng, endLat, endLng);
 
-  // Kontrola krátké vzdálenosti (~600 m): v takovém případě je pěší chůze rychlejší než čekání na MHD
+  // Kontrola velmi krátké vzdálenosti (~500 m): v takovém případě je čistá chůze rychlejší než čekání na MHD
   if (directMeters < SHORT_WALK_THRESHOLD_METERS) {
     const walkResult = await fetchOSRMRoute(
       startLat,
@@ -257,11 +363,11 @@ export async function calculateTransitRoute(
     );
 
     const walkRoute = walkResult.routeA;
-    if (walkRoute.totalDistance < 750 || directMeters < 520) {
+    if (walkRoute.totalDistance < 650 || directMeters < 500) {
       const dummyStop = PRAGUE_TRANSIT_STOPS[0];
       return {
         isShortWalkFaster: true,
-        shortWalkNotice: `Pěší cesta (${Math.round(walkRoute.totalDistance)} m, cca ${walkRoute.duration} min) je kratší než 600 m a vyjde rychleji než čekání na MHD.`,
+        shortWalkNotice: `Trasa je kratší než 500 m (${Math.round(walkRoute.totalDistance)} m, cca ${walkRoute.duration} min) – automaticky přepnuto na čistou chůzi bez čekání na MHD.`,
         walkOnlyRoute: walkRoute,
         walk1Coords: walkRoute.geometry || [],
         transitCoords: [],
@@ -335,13 +441,26 @@ export async function calculateTransitRoute(
 
   const { boardStop, alightStop, sharedLines } = selectedPair;
   const { lineLabel, lineColor, isMetro } = getPreferredLineAndColor(sharedLines, boardStop, alightStop);
+  const transitCoords = buildTransitCorridorGeometry(boardStop, alightStop, sharedLines);
 
-  // Paralelní výpočet všech 3 úseků (Pěšky -> Zastávka, Jízda MHD, Zastávka -> Cíl)
-  const [walk1Res, transitCoords, walk2Res] = await Promise.all([
+  // Paralelní výpočet obou pěších úseků (Pěšky -> Nástupní zastávka, Výstupní zastávka -> Cíl)
+  const [walk1Res, walk2Res] = await Promise.all([
     fetchOSRMRoute(startLat, startLng, boardStop.lat, boardStop.lng, safetyNodes, timeOfDay, profiles, activeMode, signal),
-    buildTransitCorridorGeometry(boardStop, alightStop, sharedLines, isMetro, signal),
     fetchOSRMRoute(alightStop.lat, alightStop.lng, endLat, endLng, safetyNodes, timeOfDay, profiles, activeMode, signal)
   ]);
+
+  const walk1Coords = anchorWalkSegmentToStop(
+    walk1Res.routeA.geometry || [],
+    [startLat, startLng],
+    [boardStop.lat, boardStop.lng],
+    'to-board-stop'
+  );
+  const walk2Coords = anchorWalkSegmentToStop(
+    walk2Res.routeA.geometry || [],
+    [alightStop.lat, alightStop.lng],
+    [endLat, endLng],
+    'from-alight-stop'
+  );
 
   const walk1Meters = Math.round(walk1Res.routeA.totalDistance);
   const walk1Minutes = toWalkMinutes(walk1Meters);
@@ -373,9 +492,9 @@ export async function calculateTransitRoute(
 
   return {
     isShortWalkFaster: false,
-    walk1Coords: walk1Res.routeA.geometry || [],
+    walk1Coords,
     transitCoords,
-    walk2Coords: walk2Res.routeA.geometry || [],
+    walk2Coords,
     walk1Minutes,
     walk1Meters,
     rideMinutes,

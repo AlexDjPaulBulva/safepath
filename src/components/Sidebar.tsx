@@ -327,7 +327,7 @@ export const Sidebar = React.memo(function Sidebar({
   isSimulating = false, onToggleSimulation, activeProfiles = ['parent'], activeMode, onMetricHover,
   isRoutingLoading = false, routingError = null,
   userLocation = null, onRecenterGps, onRouteCalculated,
-  travelMode = 'walk', onChangeTravelMode, transitRoute = null
+  travelMode = 'transit', onChangeTravelMode, transitRoute = null
 }: SidebarProps) {
   const handleSelectStartCoords = onSelectStartCoords || onSelectStart;
   const handleSelectEndCoords = onSelectEndCoords || onSelectEnd;
@@ -607,18 +607,6 @@ export const Sidebar = React.memo(function Sidebar({
             <div className="grid grid-cols-2 gap-1.5 pt-0.5">
               <button
                 type="button"
-                onClick={() => onChangeTravelMode?.('walk')}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
-                  travelMode !== 'transit'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-slate-800/90 text-slate-300 border border-slate-700'
-                }`}
-              >
-                <span>🚶</span>
-                <span>Pěšky</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => onChangeTravelMode?.('transit')}
                 className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
                   travelMode === 'transit'
@@ -628,6 +616,18 @@ export const Sidebar = React.memo(function Sidebar({
               >
                 <span>🚋</span>
                 <span>MHD + pěšky</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTravelMode?.('walk')}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                  travelMode !== 'transit'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'bg-slate-800/90 text-slate-300 border border-slate-700'
+                }`}
+              >
+                <span>🚶</span>
+                <span>Pěšky</span>
               </button>
             </div>
           </div>
@@ -725,20 +725,8 @@ export const Sidebar = React.memo(function Sidebar({
               onSelect={onSelectEnd}
               iconColor="text-blue-400"
             />
-            {/* Dvoutlačítkový přepínač režimu dopravy: Pěšky vs. MHD + pěšky */}
+            {/* Dvoutlačítkový přepínač režimu dopravy: MHD + pěšky (výchozí) vs. Pěšky */}
             <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-800/95 border border-slate-700/80" role="group" aria-label="Režim dopravy">
-              <button
-                type="button"
-                onClick={() => onChangeTravelMode?.('walk')}
-                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                  travelMode !== 'transit'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
-                }`}
-              >
-                <span>🚶</span>
-                <span>Pěšky</span>
-              </button>
               <button
                 type="button"
                 onClick={() => onChangeTravelMode?.('transit')}
@@ -750,6 +738,18 @@ export const Sidebar = React.memo(function Sidebar({
               >
                 <span>🚋</span>
                 <span>MHD + pěšky</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTravelMode?.('walk')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  travelMode !== 'transit'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
+                }`}
+              >
+                <span>🚶</span>
+                <span>Pěšky</span>
               </button>
             </div>
           </div>

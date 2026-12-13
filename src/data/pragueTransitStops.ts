@@ -685,3 +685,43 @@ export const PRAGUE_TRANSIT_STOPS: PragueTransitStop[] = [
     safetyNote: 'Centrální lokalita se stálým kamerovým dohledem.'
   }
 ];
+
+/**
+ * Uspořádané sekvence zastávek pro jednotlivé linky pražské MHD (metro, tramvaje, autobusy),
+ * aby trasa MHD vedla plynule přímo po reálném kolejovém/linkovém koridoru bez automobilových objížděk v jednosměrkách.
+ */
+export const LINE_STOP_SEQUENCES: Record<string, string[]> = {
+  A: ['stop-dejvicka', 'stop-hradcanska', 'stop-malostranska', 'stop-staromestska', 'stop-mustek', 'stop-muzeum', 'stop-namesti-miru', 'stop-jiriho-z-podebrad', 'stop-flora', 'stop-zelivskeho'],
+  B: ['stop-smichovske-nadrazi', 'stop-andel', 'stop-karlovo-namesti', 'stop-narodni-trida', 'stop-mustek', 'stop-namesti-republiky', 'stop-florenc', 'stop-krizikova', 'stop-palmovka'],
+  C: ['stop-nadrazi-holesovice', 'stop-vltavska', 'stop-florenc', 'stop-hlavni-nadrazi', 'stop-muzeum', 'stop-ip-pavlova', 'stop-vysehrad', 'stop-prazskeho-povstani', 'stop-pankrac', 'stop-budejovicka'],
+  '1': ['stop-hradcanska', 'stop-vltavska', 'stop-palmovka'],
+  '2': ['stop-vyton', 'stop-palackeho-namesti', 'stop-karlovo-namesti', 'stop-narodni-trida', 'stop-narodni-divadlo', 'stop-staromestska', 'stop-malostranska'],
+  '3': ['stop-vyton', 'stop-palackeho-namesti', 'stop-karlovo-namesti', 'stop-lazarska', 'stop-vaclavske-namesti', 'stop-mustek', 'stop-florenc', 'stop-krizikova', 'stop-palmovka'],
+  '4': ['stop-smichovske-nadrazi', 'stop-andel', 'stop-palackeho-namesti', 'stop-karlovo-namesti', 'stop-stepanska', 'stop-ip-pavlova', 'stop-namesti-miru', 'stop-jana-masaryka', 'stop-krymska', 'stop-ruska', 'stop-kubanske-namesti'],
+  '5': ['stop-smichovske-nadrazi', 'stop-andel', 'stop-myslikova', 'stop-lazarska', 'stop-vaclavske-namesti', 'stop-mustek', 'stop-hlavni-nadrazi', 'stop-husinecka', 'stop-lipanska', 'stop-olsanske-namesti', 'stop-flora', 'stop-zelivskeho'],
+  '6': ['stop-kubanske-namesti', 'stop-koh-i-noor', 'stop-bohemians', 'stop-nadrazi-vrsovice', 'stop-otakarova', 'stop-bruselska', 'stop-ip-pavlova', 'stop-stepanska', 'stop-karlovo-namesti', 'stop-lazarska', 'stop-vaclavske-namesti', 'stop-mustek', 'stop-namesti-republiky', 'stop-nadrazi-holesovice', 'stop-palmovka'],
+  '7': ['stop-andel', 'stop-palackeho-namesti', 'stop-vyton', 'stop-albertov', 'stop-ostrcilovo-namesti', 'stop-svatoplukova', 'stop-divadlo-na-fidlovacce', 'stop-otakarova', 'stop-nadrazi-vrsovice', 'stop-bohemians', 'stop-koh-i-noor', 'stop-kubanske-namesti'],
+  '8': ['stop-hradcanska', 'stop-namesti-republiky', 'stop-florenc', 'stop-krizikova', 'stop-palmovka'],
+  '9': ['stop-andel', 'stop-arbesovo-namesti', 'stop-svandovo-divadlo', 'stop-ujezd', 'stop-narodni-divadlo', 'stop-narodni-trida', 'stop-lazarska', 'stop-vaclavske-namesti', 'stop-mustek', 'stop-hlavni-nadrazi', 'stop-husinecka', 'stop-lipanska', 'stop-olsanske-namesti'],
+  '10': ['stop-andel', 'stop-palackeho-namesti', 'stop-karlovo-namesti', 'stop-stepanska', 'stop-ip-pavlova', 'stop-namesti-miru', 'stop-sumavska', 'stop-orionka', 'stop-flora', 'stop-zelivskeho', 'stop-palmovka'],
+  '11': ['stop-namesti-bratri-synku', 'stop-otakarova', 'stop-bruselska', 'stop-ip-pavlova', 'stop-muzeum', 'stop-italska', 'stop-vinohradska-trznice', 'stop-jiriho-z-podebrad', 'stop-flora', 'stop-zelivskeho'],
+  '12': ['stop-smichovske-nadrazi', 'stop-andel', 'stop-arbesovo-namesti', 'stop-svandovo-divadlo', 'stop-ujezd', 'stop-malostranska', 'stop-vltavska', 'stop-nadrazi-holesovice'],
+  '13': ['stop-ruska', 'stop-krymska', 'stop-jana-masaryka', 'stop-bruselska', 'stop-ip-pavlova', 'stop-muzeum', 'stop-italska', 'stop-vinohradska-trznice', 'stop-jiriho-z-podebrad', 'stop-flora', 'stop-zelivskeho'],
+  '14': ['stop-namesti-bratri-synku', 'stop-otakarova', 'stop-divadlo-na-fidlovacce', 'stop-svatoplukova', 'stop-ostrcilovo-namesti', 'stop-albertov', 'stop-karlovo-namesti', 'stop-lazarska', 'stop-vaclavske-namesti', 'stop-mustek', 'stop-vltavska'],
+  '15': ['stop-andel', 'stop-arbesovo-namesti', 'stop-svandovo-divadlo', 'stop-ujezd', 'stop-malostranska', 'stop-namesti-republiky', 'stop-hlavni-nadrazi', 'stop-husinecka', 'stop-lipanska', 'stop-olsanske-namesti', 'stop-flora'],
+  '16': ['stop-andel', 'stop-palackeho-namesti', 'stop-karlovo-namesti', 'stop-stepanska', 'stop-ip-pavlova', 'stop-namesti-miru', 'stop-sumavska', 'stop-orionka', 'stop-flora', 'stop-zelivskeho', 'stop-palmovka'],
+  '17': ['stop-vyton', 'stop-palackeho-namesti', 'stop-narodni-divadlo', 'stop-staromestska', 'stop-nadrazi-holesovice'],
+  '18': ['stop-prazskeho-povstani', 'stop-namesti-bratri-synku', 'stop-otakarova', 'stop-divadlo-na-fidlovacce', 'stop-svatoplukova', 'stop-ostrcilovo-namesti', 'stop-albertov', 'stop-karlovo-namesti', 'stop-narodni-trida', 'stop-narodni-divadlo', 'stop-staromestska', 'stop-malostranska', 'stop-hradcanska', 'stop-dejvicka'],
+  '19': ['stop-pankrac', 'stop-prazskeho-povstani', 'stop-namesti-bratri-synku', 'stop-otakarova'],
+  '20': ['stop-smichovske-nadrazi', 'stop-andel', 'stop-arbesovo-namesti', 'stop-svandovo-divadlo', 'stop-ujezd', 'stop-malostranska', 'stop-hradcanska', 'stop-dejvicka'],
+  '21': ['stop-andel', 'stop-palackeho-namesti', 'stop-vyton'],
+  '22': ['stop-malovanka', 'stop-pohorelec', 'stop-malostranska', 'stop-ujezd', 'stop-narodni-divadlo', 'stop-narodni-trida', 'stop-karlovo-namesti', 'stop-stepanska', 'stop-ip-pavlova', 'stop-namesti-miru', 'stop-jana-masaryka', 'stop-krymska', 'stop-ruska', 'stop-koh-i-noor', 'stop-kubanske-namesti'],
+  '23': ['stop-malovanka', 'stop-pohorelec', 'stop-ujezd', 'stop-narodni-divadlo', 'stop-narodni-trida', 'stop-karlovo-namesti', 'stop-stepanska', 'stop-ip-pavlova'],
+  '24': ['stop-kubanske-namesti', 'stop-koh-i-noor', 'stop-bohemians', 'stop-nadrazi-vrsovice', 'stop-otakarova', 'stop-divadlo-na-fidlovacce', 'stop-svatoplukova', 'stop-ostrcilovo-namesti', 'stop-albertov', 'stop-karlovo-namesti', 'stop-lazarska', 'stop-vaclavske-namesti', 'stop-mustek', 'stop-florenc', 'stop-krizikova', 'stop-palmovka'],
+  '25': ['stop-malovanka', 'stop-hradcanska', 'stop-vltavska', 'stop-palmovka'],
+  '26': ['stop-dejvicka', 'stop-hradcanska', 'stop-namesti-republiky', 'stop-hlavni-nadrazi', 'stop-husinecka', 'stop-lipanska', 'stop-olsanske-namesti', 'stop-zelivskeho'],
+  '135': ['stop-koh-i-noor', 'stop-bohemians', 'stop-krymska', 'stop-jana-masaryka', 'stop-namesti-miru'],
+  '143': ['stop-malovanka', 'stop-stadion-strahov'],
+  '149': ['stop-malovanka', 'stop-stadion-strahov'],
+  '176': ['stop-svandovo-divadlo', 'stop-stadion-strahov']
+};
