@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sidebar } from './Sidebar';
 import { Map, MapErrorBoundary, MapErrorFallback } from './Map';
@@ -155,9 +155,9 @@ export function ParentDashboard({
   const [isTrackingLocation, setIsTrackingLocation] = useState<boolean>(false);
   const [recenterTrigger, setRecenterTrigger] = useState<{ coords: [number, number]; timestamp: number } | null>(null);
   const [focusFeatureTrigger, setFocusFeatureTrigger] = useState<{ featureType: 'camera' | 'traffic_light' | 'school' | 'hazard'; timestamp: number } | null>(null);
-  const handleFocusFeature = (featureType: 'camera' | 'traffic_light' | 'school' | 'hazard') => {
+  const handleFocusFeature = useCallback((featureType: 'camera' | 'traffic_light' | 'school' | 'hazard') => {
     setFocusFeatureTrigger({ featureType, timestamp: Date.now() });
-  };
+  }, []);
   const [locationPermissionDenied, setLocationPermissionDenied] = useState<boolean>(false);
   const [showPermissionModal, setShowPermissionModal] = useState<boolean>(false);
   const [isRetryingLocation, setIsRetryingLocation] = useState<boolean>(false);
@@ -166,14 +166,22 @@ export function ParentDashboard({
   const [mapToast, setMapToast] = useState<{ message: string; type?: 'info' | 'success'; id: number } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showMapToast = (message: string, type: 'info' | 'success' = 'info') => {
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showMapToast = useCallback((message: string, type: 'info' | 'success' = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     const id = Date.now();
     setMapToast({ message, type, id });
     toastTimerRef.current = setTimeout(() => {
       setMapToast(prev => (prev?.id === id ? null : prev));
     }, 3500);
-  };
+  }, []);
 
   // Aktivní sledování GPS v reálném čase s ochranou proti zbytečnému re-routování (40m guard)
   useEffect(() => {
@@ -592,22 +600,32 @@ export function ParentDashboard({
     setArgumentsText(generateParentArguments({ safeRoute: routeA.metrics }, isChild));
   }, [routeA, activeMode, activeProfiles]);
 
-  const toggleLayer = (layer: 'cameras' | 'lights' | 'havens' | 'incidents' | 'zones' | 'localDataOnly') => {
+  const toggleLayer = useCallback((layer: 'cameras' | 'lights' | 'havens' | 'incidents' | 'zones' | 'localDataOnly') => {
     setLayers(prev => ({ ...prev, [layer]: !prev[layer] }));
-  };
+  }, []);
 
-  const handleSelectStart = (lat: number, lng: number, name?: string) => {
+  const handleSelectStart = useCallback((lat: number, lng: number, name?: string) => {
     const isSearchInput = name && !name.startsWith('Místo (') && !name.includes(`${lat.toFixed(4)}`);
     applyInstantPoint('start', lat, lng, name, Boolean(isSearchInput));
-  };
+  }, []);
 
-  const handleSelectEnd = (lat: number, lng: number, name?: string) => {
+  const handleSelectEnd = useCallback((lat: number, lng: number, name?: string) => {
     const isSearchInput = name && !name.startsWith('Místo (') && !name.includes(`${lat.toFixed(4)}`);
-    applyInstantPoint('end', lat, lng, name, Boolean(isSearchInput && !startPoint));
-    if (!startPoint && (locationPermissionDenied || !userLocation)) {
+    applyInstantPoint('end', lat, lng, name, Boolean(isSearchInput && !startPointRef.current));
+    if (!startPointRef.current && (locationDeniedRef.current || !userLocationRef.current)) {
       showMapToast('Cíl nastaven. Zvolte start klepnutím do mapy', 'info');
     }
-  };
+  }, [showMapToast]);
+
+  const startPointRef = useRef(startPoint);
+  startPointRef.current = startPoint;
+  const endPointRef = useRef(endPoint);
+  endPointRef.current = endPoint;
+  const userLocationRef = useRef(userLocation);
+  userLocationRef.current = userLocation;
+  const locationDeniedRef = useRef(locationPermissionDenied);
+  locationDeniedRef.current = locationPermissionDenied;
+  const isSimulatingRef = useRef(false);
 
   const [childDeviation, setChildDeviation] = useState<{lat: number, lng: number} | null>(null);
   const [deviationTimer, setDeviationTimer] = useState<number>(0);
@@ -769,17 +787,17 @@ export function ParentDashboard({
       .catch(() => undefined);
   };
 
-  const handleMapClick = async (lat: number, lng: number, name?: string) => {
+  const handleMapClick = useCallback(async (lat: number, lng: number, name?: string) => {
     try {
-      if (isSimulating) {
+      if (isSimulatingRef.current) {
         setChildDeviation({ lat, lng });
         return;
       }
 
       // One-Tap Routing: Pokud máme živou polohu uživatele a startPoint ještě nebyl inicializován
-      let effectiveStart = startPoint;
-      if (!effectiveStart && userLocation && !locationPermissionDenied) {
-        effectiveStart = { lat: userLocation.lat, lng: userLocation.lng, name: 'Moje aktuální poloha' };
+      let effectiveStart = startPointRef.current;
+      if (!effectiveStart && userLocationRef.current && !locationDeniedRef.current) {
+        effectiveStart = { lat: userLocationRef.current.lat, lng: userLocationRef.current.lng, name: 'Moje aktuální poloha' };
         setStartPoint(effectiveStart);
       }
 
@@ -790,11 +808,11 @@ export function ParentDashboard({
         setSelectedRoute('A');
         showMapToast('Start nastaven. Nyní klepněte na cíl.', 'success');
         return;
-      } else if (!endPoint) {
+      } else if (!endPointRef.current) {
         // Jediné klepnutí rovnou nastaví CÍL a spustí navigaci od aktuální polohy!
         applyInstantPoint('end', lat, lng, defaultCoordName);
         setSelectedRoute('A');
-        if (locationPermissionDenied || !userLocation) {
+        if (locationDeniedRef.current || !userLocationRef.current) {
           showMapToast('Cíl nastaven. Zvolte start klepnutím do mapy', 'info');
         } else {
           showMapToast('Cíl nastaven. Počítám bezpečnou trasu z vaší polohy...', 'success');
@@ -803,7 +821,7 @@ export function ParentDashboard({
       } else {
         // Obě hodnoty existují -> cílená úprava podle blízkosti nebo nový cyklus (START -> CÍL -> nový START)
         const distToStartDeg = Math.hypot(lat - effectiveStart.lat, lng - effectiveStart.lng);
-        const distToEndDeg = Math.hypot(lat - endPoint.lat, lng - endPoint.lng);
+        const distToEndDeg = Math.hypot(lat - endPointRef.current.lat, lng - endPointRef.current.lng);
         const PROXIMITY_DEG = 0.0008; // cca 70-80 m
 
         if (distToStartDeg <= PROXIMITY_DEG && distToStartDeg <= distToEndDeg) {
@@ -829,11 +847,11 @@ export function ParentDashboard({
     } catch (e) {
       console.error(e);
     }
-  };
+  }, [showMapToast]);
 
-  const handleMapDoubleClick = async (lat: number, lng: number) => {
+  const handleMapDoubleClick = useCallback(async (lat: number, lng: number) => {
     try {
-      if (!startPoint) {
+      if (!startPointRef.current) {
         applyInstantPoint('start', lat, lng);
       } else {
         applyInstantPoint('end', lat, lng);
@@ -841,7 +859,7 @@ export function ParentDashboard({
     } catch (e) {
       console.error(e);
     }
-  };
+  }, []);
 
   const handleSelectProfiles = (profiles: string[]) => {
     setActiveProfiles(profiles);
@@ -870,9 +888,58 @@ export function ParentDashboard({
     });
   };
 
-  const handleToggleSimulation = () => {
-    if (!routeA) return;
-    if (isSimulating) {
+  isSimulatingRef.current = isSimulating;
+  const routeARef = useRef(routeA);
+  routeARef.current = routeA;
+  const routeBRef = useRef(routeB);
+  routeBRef.current = routeB;
+  const routeCRef = useRef(routeC);
+  routeCRef.current = routeC;
+
+  const isIdenticalFastest = useMemo(
+    () => isSafeRouteIdenticalToFastest(routeA, fastestRoute),
+    [routeA, fastestRoute]
+  );
+
+  const effectiveFastestRoute = useMemo(
+    () => (PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute),
+    [fastestRoute]
+  );
+
+  const effectiveShowFastestRoute = PAUSE_SAFE_ROUTING_FASTEST_ONLY || isIdenticalFastest
+    ? false
+    : showFastestRoute;
+
+  const handleToggleFastestRoute = useCallback(() => {
+    if (PAUSE_SAFE_ROUTING_FASTEST_ONLY || isIdenticalFastest) {
+      return;
+    }
+    setShowFastestRoute(prev => !prev);
+  }, [isIdenticalFastest]);
+
+  const handleSidebarSelectRoute = useCallback((route: 'A' | 'B' | 'C') => {
+    setSelectedRoute(route);
+    setSafetyReveal(null);
+    setRouteProximityPoint(null);
+    const active = route === 'A' ? routeARef.current : route === 'B' ? routeBRef.current : routeCRef.current;
+    setCurrentRoute(active);
+  }, [setCurrentRoute]);
+
+  const handleMapSelectRoute = useCallback((route: 'A' | 'B' | 'C') => {
+    setSelectedRoute(route);
+    setSafetyReveal(null);
+    setRouteProximityPoint(null);
+  }, []);
+
+  const handleSelectProfileSingle = useCallback((p: string) => {
+    handleSelectProfiles([p]);
+  }, []);
+
+  const handleCloseScanner = useCallback(() => setScannedLocation(null), []);
+
+  const handleToggleSimulation = useCallback(() => {
+    if (!routeARef.current) return;
+    if (isSimulatingRef.current) {
       setIsSimulating(false);
       setChildDeviation(null);
       setDeviationTimer(0);
@@ -884,7 +951,7 @@ export function ParentDashboard({
       setChildStatus('ON_ROUTE');
       setIsSimulating(true);
     }
-  };
+  }, []);
 
   const safeStopsRef = useRef(safeStops);
   safeStopsRef.current = safeStops;
@@ -951,7 +1018,7 @@ export function ParentDashboard({
         {sosAlert.active && (
           <motion.div 
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[9999] bg-red-900/90 flex flex-col items-center justify-center backdrop-blur-md"
+            className="fixed inset-0 z-[9999] bg-red-950/95 flex flex-col items-center justify-center"
           >
             <div className="text-center p-8 bg-black/50 rounded-3xl border-4 border-red-500 shadow-[0_0_100px_rgba(239,68,68,0.8)]">
               <span className="text-8xl animate-bounce block mb-6">⚠️</span>
@@ -973,7 +1040,7 @@ export function ParentDashboard({
         {showProfileModal && (
           <motion.div 
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[10000] bg-slate-900/80 flex flex-col items-center justify-center backdrop-blur-sm p-4"
+            className="fixed inset-0 z-[10000] bg-slate-950/92 flex flex-col items-center justify-center p-4"
           >
             <motion.div 
               initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 20 }}
@@ -1036,34 +1103,19 @@ export function ParentDashboard({
           onSelectEndCoords={handleSelectEnd}
           onFocusFeature={handleFocusFeature}
           selectedRoute={selectedRoute}
-          onSelectRoute={(route) => { 
-            setSelectedRoute(route); 
-            setSafetyReveal(null); 
-            setRouteProximityPoint(null); 
-            const active = route === 'A' ? routeA : route === 'B' ? routeB : routeC;
-            setCurrentRoute(active);
-          }}
+          onSelectRoute={handleSidebarSelectRoute}
           routeA={routeA}
           routeB={routeB}
           routeC={routeC}
-          fastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute}
-          showFastestRoute={
-            PAUSE_SAFE_ROUTING_FASTEST_ONLY || isSafeRouteIdenticalToFastest(routeA, fastestRoute)
-              ? false
-              : showFastestRoute
-          }
-          onToggleFastestRoute={() => {
-            if (PAUSE_SAFE_ROUTING_FASTEST_ONLY || isSafeRouteIdenticalToFastest(routeA, fastestRoute)) {
-              return;
-            }
-            setShowFastestRoute(prev => !prev);
-          }}
+          fastestRoute={effectiveFastestRoute}
+          showFastestRoute={effectiveShowFastestRoute}
+          onToggleFastestRoute={handleToggleFastestRoute}
           argumentsText={argumentsText}
           layers={layers}
           onToggleLayer={toggleLayer}
           timeOfDay={timeOfDay}
           onChangeTime={setTimeOfDay}
-          onSelectProfile={(p: string) => handleSelectProfiles([p])}
+          onSelectProfile={handleSelectProfileSingle}
           safeHavens={safeHavens}
           isSimulating={isSimulating}
           onToggleSimulation={handleToggleSimulation}
@@ -1101,7 +1153,7 @@ export function ParentDashboard({
               >
                 <div 
                   onClick={() => setShowPermissionModal(true)}
-                  className="bg-slate-900/90 border border-amber-500/80 hover:border-amber-400 text-white px-3 py-1.5 rounded-full shadow-lg backdrop-blur-md flex items-center gap-2 cursor-pointer group transition-all text-xs"
+                  className="bg-slate-900/95 border border-amber-500/80 hover:border-amber-400 text-white px-3 py-1.5 rounded-full shadow-lg flex items-center gap-2 cursor-pointer group transition-all text-xs"
                   title="Poloha je zablokována. Klepněte pro návod k odblokování."
                 >
                   <span className="flex h-2 w-2 relative shrink-0">
@@ -1151,7 +1203,7 @@ export function ParentDashboard({
                 transition={{ duration: 0.25 }}
                 className="w-full flex justify-center pointer-events-auto"
               >
-                <div className="bg-slate-900/95 border-2 border-emerald-500/90 text-white px-5 py-2.5 rounded-2xl shadow-[0_10px_25px_rgba(0,0,0,0.6),0_0_15px_rgba(16,185,129,0.3)] backdrop-blur-md flex items-center justify-between gap-3">
+                <div className="bg-slate-900/95 border-2 border-emerald-500/90 text-white px-5 py-2.5 rounded-2xl shadow-[0_10px_25px_rgba(0,0,0,0.6),0_0_15px_rgba(16,185,129,0.3)] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <span className="flex h-2.5 w-2.5 relative shrink-0">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -1176,7 +1228,7 @@ export function ParentDashboard({
           {/* 3. Child Status Banner */}
           {isSimulating && (
             <div className="pointer-events-auto flex flex-col items-center">
-              <div className={`px-5 py-2.5 rounded-2xl shadow-2xl border font-bold text-xs md:text-sm flex items-center gap-2.5 backdrop-blur-md transition-colors duration-500
+              <div className={`px-5 py-2.5 rounded-2xl shadow-2xl border font-bold text-xs md:text-sm flex items-center gap-2.5 transition-colors duration-500
                 ${childStatus === 'ON_ROUTE' ? 'bg-emerald-900/90 text-emerald-300 border-emerald-500 shadow-emerald-500/20' : ''}
                 ${childStatus === 'AT_SAFE_STOP' ? 'bg-blue-900/90 text-blue-300 border-blue-500 shadow-blue-500/20' : ''}
                 ${childStatus === 'DEVIATED' ? 'bg-amber-900/90 text-amber-300 border-amber-500 shadow-amber-500/20' : ''}
@@ -1225,12 +1277,8 @@ export function ParentDashboard({
             routeA={routeA}
             routeB={routeB}
             routeC={routeC}
-            fastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute}
-            showFastestRoute={
-              PAUSE_SAFE_ROUTING_FASTEST_ONLY || isSafeRouteIdenticalToFastest(routeA, fastestRoute)
-                ? false
-                : showFastestRoute
-            }
+            fastestRoute={effectiveFastestRoute}
+            showFastestRoute={effectiveShowFastestRoute}
             selectedRoute={selectedRoute}
             startPoint={startPoint}
             endPoint={endPoint}
@@ -1249,12 +1297,12 @@ export function ParentDashboard({
             onMapClick={handleMapClick}
             onSelectStart={handleSelectStart}
             onSelectEnd={handleSelectEnd}
-            onSelectRoute={(route) => { setSelectedRoute(route); setSafetyReveal(null); setRouteProximityPoint(null); }}
+            onSelectRoute={handleMapSelectRoute}
             isSimulating={isSimulating}
             simulationProgress={simulationProgress}
             activeProfiles={activeProfiles}
             scannedLocation={scannedLocation}
-            onCloseScanner={() => setScannedLocation(null)}
+            onCloseScanner={handleCloseScanner}
             onMapDoubleClick={handleMapDoubleClick}
             safeStops={safeStops}
             childDeviation={childDeviation}
@@ -1357,7 +1405,7 @@ export function ParentDashboard({
               initial={{ opacity: 0 }} 
               animate={{ opacity: 1 }} 
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[10001] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+              className="fixed inset-0 z-[10001] bg-slate-950/95 flex items-center justify-center p-4 overflow-y-auto"
             >
               <div className="relative w-full max-w-lg my-auto">
                 <button
@@ -1386,7 +1434,7 @@ export function ParentDashboard({
         {/* Správa očekávání u PWA na pozadí (diskrétní informační tip) */}
         {showPwaTip && (
           <div 
-            className="fixed md:bottom-5 md:left-6 md:right-auto md:max-w-md z-[1000] bg-slate-900/95 border border-slate-700/80 rounded-2xl p-3 sm:p-3.5 shadow-2xl backdrop-blur-md text-xs text-slate-300 leading-relaxed flex items-start gap-2.5 pointer-events-auto animate-fadeIn max-w-[calc(100vw-1.5rem)]"
+            className="fixed md:bottom-5 md:left-6 md:right-auto md:max-w-md z-[1000] bg-slate-900/95 border border-slate-700/80 rounded-2xl p-3 sm:p-3.5 shadow-2xl text-xs text-slate-300 leading-relaxed flex items-start gap-2.5 pointer-events-auto animate-fadeIn max-w-[calc(100vw-1.5rem)]"
             style={{
               left: 'calc(0.75rem + env(safe-area-inset-left, 0px))',
               right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',

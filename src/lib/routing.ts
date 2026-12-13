@@ -913,6 +913,46 @@ function evaluateRoute(
 
   const initialSegments: RouteSegment[] = [];
 
+  // Rychlý BBox pre-filter kolem celé trasy před procházením kroků
+  let evalMinLat = Infinity;
+  let evalMaxLat = -Infinity;
+  let evalMinLng = Infinity;
+  let evalMaxLng = -Infinity;
+  for (const pt of displayGeometry) {
+    if (pt[0] < evalMinLat) evalMinLat = pt[0];
+    if (pt[0] > evalMaxLat) evalMaxLat = pt[0];
+    if (pt[1] < evalMinLng) evalMinLng = pt[1];
+    if (pt[1] > evalMaxLng) evalMaxLng = pt[1];
+  }
+  const evalPadLat = 0.0025;
+  const evalPadLng = 0.0035;
+  const bboxEvalCameras = safetyNodes.filter(
+    (n) =>
+      n.type === 'camera' &&
+      n.coords[0] >= evalMinLat - evalPadLat &&
+      n.coords[0] <= evalMaxLat + evalPadLat &&
+      n.coords[1] >= evalMinLng - evalPadLng &&
+      n.coords[1] <= evalMaxLng + evalPadLng
+  );
+  const bboxEvalHavens = safetyNodes.filter(
+    (n) =>
+      n.type === 'haven' &&
+      n.coords[0] >= evalMinLat - evalPadLat &&
+      n.coords[0] <= evalMaxLat + evalPadLat &&
+      n.coords[1] >= evalMinLng - evalPadLng &&
+      n.coords[1] <= evalMaxLng + evalPadLng
+  );
+  const bboxEvalIncidents = incidentsData.filter((inc) => {
+    if (!Array.isArray(inc.coordinates) || inc.coordinates.length < 2) return false;
+    const [iLat, iLng] = inc.coordinates;
+    return (
+      iLat >= evalMinLat - evalPadLat &&
+      iLat <= evalMaxLat + evalPadLat &&
+      iLng >= evalMinLng - evalPadLng &&
+      iLng <= evalMaxLng + evalPadLng
+    );
+  });
+
   for (const step of steps) {
     const stepCoords: [number, number][] = step.geometry.coordinates;
     const midPoint = stepCoords[Math.floor(stepCoords.length / 2)] || pathCoords[0];
@@ -928,17 +968,28 @@ function evaluateRoute(
       }
     }
 
-    const camerasNearby = safetyNodes.filter(
-      n => n.type === 'camera' && getDistance(midPoint[0], midPoint[1], n.coords[0], n.coords[1]) <= n.radius
+    const camerasNearby = bboxEvalCameras.filter(
+      n =>
+        Math.abs(n.coords[0] - midPoint[0]) <= 0.0018 &&
+        Math.abs(n.coords[1] - midPoint[1]) <= 0.0024 &&
+        getDistance(midPoint[0], midPoint[1], n.coords[0], n.coords[1]) <= n.radius
     ).length;
 
-    const havensNearby = safetyNodes.filter(
-      n => n.type === 'haven' && getDistance(midPoint[0], midPoint[1], n.coords[0], n.coords[1]) <= 100
+    const havensNearby = bboxEvalHavens.filter(
+      n =>
+        Math.abs(n.coords[0] - midPoint[0]) <= 0.0015 &&
+        Math.abs(n.coords[1] - midPoint[1]) <= 0.002 &&
+        getDistance(midPoint[0], midPoint[1], n.coords[0], n.coords[1]) <= 100
     ).length;
 
     let maxIncidentSeverity = 0;
-    for (const incident of incidentsData) {
-      if (!Array.isArray(incident.coordinates) || incident.coordinates.length < 2) continue;
+    for (const incident of bboxEvalIncidents) {
+      if (
+        Math.abs(incident.coordinates[0] - midPoint[0]) > 0.0012 ||
+        Math.abs(incident.coordinates[1] - midPoint[1]) > 0.0018
+      ) {
+        continue;
+      }
       const dist = getDistance(midPoint[0], midPoint[1], incident.coordinates[0], incident.coordinates[1]);
       if (dist <= 80 && incident.severity > maxIncidentSeverity) {
         maxIncidentSeverity = incident.severity;

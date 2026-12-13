@@ -301,13 +301,13 @@ export function ChildView({ onBack }: ChildViewProps) {
         {onBack ? (
           <button 
             onClick={handleExitNavigation}
-            className="bg-slate-900/90 text-slate-300 hover:text-white px-3.5 py-2 min-h-[44px] rounded-xl border border-slate-700 shadow-xl backdrop-blur flex items-center gap-1.5 text-xs font-bold transition-all active:scale-95 pointer-events-auto"
+            className="bg-slate-900/95 text-slate-300 hover:text-white px-3.5 py-2 min-h-[44px] rounded-xl border border-slate-700 shadow-xl flex items-center gap-1.5 text-xs font-bold transition-all active:scale-95 pointer-events-auto"
           >
             <span>←</span> Zpět
           </button>
         ) : <div className="w-12" />}
 
-        <div className="bg-slate-900/95 px-3.5 py-2 min-h-[44px] rounded-full border border-slate-700 shadow-2xl backdrop-blur flex items-center space-x-2 max-w-[55%] truncate pointer-events-auto">
+        <div className="bg-slate-900/95 px-3.5 py-2 min-h-[44px] rounded-full border border-slate-700 shadow-2xl flex items-center space-x-2 max-w-[55%] truncate pointer-events-auto">
           <span className={`w-2.5 h-2.5 rounded-full ${powerSavingMode ? 'bg-amber-400' : 'bg-emerald-500 animate-pulse'}`}></span>
           <span className="font-bold text-xs text-slate-200 truncate">
             {activeChildCode ? `Kód: ${activeChildCode}` : 'Sledováno'}
@@ -323,7 +323,7 @@ export function ChildView({ onBack }: ChildViewProps) {
 
         <button
           onClick={() => setShowSafePassModal(true)}
-          className="bg-emerald-600/95 hover:bg-emerald-500 text-white px-3 py-2 min-h-[44px] rounded-xl border border-emerald-400 shadow-xl backdrop-blur flex items-center gap-1 text-xs font-bold transition-all active:scale-95 shrink-0 pointer-events-auto"
+          className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 min-h-[44px] rounded-xl border border-emerald-400 shadow-xl flex items-center gap-1 text-xs font-bold transition-all active:scale-95 shrink-0 pointer-events-auto"
         >
           <span>🏷️</span> SafePass
         </button>
@@ -332,7 +332,7 @@ export function ChildView({ onBack }: ChildViewProps) {
       {/* 3. Zelený banner: "Trasa od rodičů připravena. Můžeš vyrazit!" */}
       {showRouteReadyBanner && assignedRouteResult && (
         <div 
-          className="fixed left-1/2 -translate-x-1/2 z-[1300] w-[92%] max-w-md bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white px-4 py-3 rounded-2xl shadow-[0_0_35px_rgba(16,185,129,0.5)] border-2 border-emerald-300 backdrop-blur-md flex items-center justify-between gap-3 animate-fadeIn pointer-events-auto"
+          className="fixed left-1/2 -translate-x-1/2 z-[1300] w-[92%] max-w-md bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white px-4 py-3 rounded-2xl shadow-[0_0_35px_rgba(16,185,129,0.5)] border-2 border-emerald-300 flex items-center justify-between gap-3 animate-fadeIn pointer-events-auto"
           style={{ top: 'calc(4.25rem + env(safe-area-inset-top, 0px))' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -359,7 +359,7 @@ export function ChildView({ onBack }: ChildViewProps) {
       {/* 4. Stav bez zadané trasy - klidné čekání na pokyn rodiče */}
       {!assignedRouteResult && (
         <div 
-          className="fixed left-1/2 -translate-x-1/2 z-[1300] w-[90%] max-w-sm bg-slate-900/95 border border-slate-700 text-slate-200 px-4 py-2.5 rounded-2xl shadow-xl backdrop-blur text-center text-xs pointer-events-auto flex items-center justify-center gap-2"
+          className="fixed left-1/2 -translate-x-1/2 z-[1300] w-[90%] max-w-sm bg-slate-900/95 border border-slate-700 text-slate-200 px-4 py-2.5 rounded-2xl shadow-xl text-center text-xs pointer-events-auto flex items-center justify-center gap-2"
           style={{ top: 'calc(4.25rem + env(safe-area-inset-top, 0px))' }}
         >
           <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>

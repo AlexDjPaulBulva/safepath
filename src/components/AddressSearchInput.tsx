@@ -118,7 +118,7 @@ export function AddressSearchInput({ label, placeholder, value, onSelect, iconCo
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="absolute top-full left-0 sm:left-9 right-0 z-50 bg-slate-850/98 backdrop-blur-md border border-slate-700 rounded-xl shadow-2xl overflow-hidden mt-1 max-h-56 overflow-y-auto custom-scrollbar"
+            className="absolute top-full left-0 sm:left-9 right-0 z-50 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden mt-1 max-h-56 overflow-y-auto custom-scrollbar"
           >
             {isLoading ? (
               <div className="p-3 text-xs text-slate-400 flex items-center gap-2">

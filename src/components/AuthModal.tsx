@@ -393,7 +393,7 @@ export function AuthModal({
         <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-cyan-500/10 blur-[100px] rounded-full"></div>
       </div>
 
-      <div className="z-10 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-xl bg-slate-800/95 backdrop-blur-md rounded-3xl border border-slate-700 p-4 sm:p-6 md:p-8 shadow-2xl relative my-auto">
+      <div className="z-10 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-xl bg-slate-800 rounded-3xl border border-slate-700 p-4 sm:p-6 md:p-8 shadow-2xl relative my-auto">
         {onClose && (
           <button
             onClick={onClose}
@@ -976,7 +976,7 @@ export function AuthModal({
 
       {/* Modální okno Smluvní podmínky */}
       {showTermsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-50 bg-slate-950/92 flex items-center justify-center p-4 animate-fadeIn">
           <div className="bg-slate-900 border border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative">
             <button
               onClick={() => setShowTermsModal(false)}

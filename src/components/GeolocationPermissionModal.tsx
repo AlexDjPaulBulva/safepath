@@ -31,7 +31,7 @@ export function GeolocationPermissionModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[10002] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto pointer-events-auto"
+          className="fixed inset-0 z-[10002] bg-slate-950/92 flex items-center justify-center p-4 overflow-y-auto pointer-events-auto"
           onClick={onClose}
         >
           <motion.div

@@ -32,7 +32,7 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
       >
         <button
           onClick={handleBack}
-          className="w-12 h-12 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white border border-slate-700/80 shadow-2xl active:scale-90 transition-all select-none backdrop-blur-md"
+          className="w-12 h-12 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white border border-slate-700/80 shadow-2xl active:scale-90 transition-all select-none"
           style={{ backgroundColor: 'rgba(15, 23, 42, 0.85)' }}
           title="Zpět do hlavního menu / výběr režimu"
           aria-label="Zpět do hlavního menu"
@@ -64,7 +64,7 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
         >
           <button
             onClick={onOpenSafePass}
-            className="h-12 px-3 rounded-full flex items-center justify-center text-white border border-emerald-500/80 shadow-2xl active:scale-90 transition-all select-none backdrop-blur-md bg-emerald-600/90 text-xs font-bold gap-1"
+            className="h-12 px-3 rounded-full flex items-center justify-center text-white border border-emerald-500/80 shadow-2xl active:scale-90 transition-all select-none bg-emerald-600/95 text-xs font-bold gap-1"
             title="Můj Safe Pass"
             aria-label="Můj Safe Pass"
           >
@@ -88,7 +88,7 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
         )}
         <button 
           onClick={onOpenModeModal}
-          className="bg-slate-800/90 backdrop-blur hover:bg-slate-700 text-white font-bold py-2.5 px-6 rounded-xl shadow-lg transition-all border border-slate-600 flex items-center gap-2"
+          className="bg-slate-800/95 hover:bg-slate-700 text-white font-bold py-2.5 px-6 rounded-xl shadow-lg transition-all border border-slate-600 flex items-center gap-2"
         >
           {isChild && '👨‍👧 Režim: Malé děti'}
           {isNightGirl && '🌙 Režim: Dívky 14+'}

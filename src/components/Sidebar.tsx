@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import polyline from '@mapbox/polyline';
 import { AddressSearchInput } from './AddressSearchInput';
 import { SafeHavenFeature } from '../lib/opendata';
@@ -47,7 +47,7 @@ interface SidebarProps {
   onRecenterGps?: () => void;
 }
 
-export function RouteSafetyBenefits() {
+export const RouteSafetyBenefits = React.memo(function RouteSafetyBenefits() {
   if (PAUSE_SAFE_ROUTING_FASTEST_ONLY) {
     return null;
   }
@@ -91,7 +91,7 @@ export function RouteSafetyBenefits() {
       </div>
     </div>
   );
-}
+});
 
 export function extractRouteCoordinates(route: any): [number, number][] {
   if (!route) return [];
@@ -128,7 +128,7 @@ export function extractRouteCoordinates(route: any): [number, number][] {
   return [];
 }
 
-function RouteCard({ 
+const RouteCard = React.memo(function RouteCard({ 
   route, 
   onMetricHover,
   onRouteCalculated,
@@ -313,9 +313,9 @@ function RouteCard({
       </div>
     </div>
   );
-}
+});
 
-export function Sidebar({
+export const Sidebar = React.memo(function Sidebar({
   startPointName, endPointName, onSelectStart, onSelectEnd,
   onSelectStartCoords, onSelectEndCoords, onFocusFeature,
   selectedRoute, onSelectRoute, routeA, routeB, routeC,
@@ -464,7 +464,7 @@ export function Sidebar({
       {sheetState === 'expanded' && (
         <div 
           onClick={() => setSheetState('peek')}
-          className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] z-20 md:hidden pointer-events-auto transition-opacity"
+          className="fixed inset-0 bg-slate-950/75 z-20 md:hidden pointer-events-auto transition-opacity"
           aria-hidden="true"
         />
       )}
@@ -715,7 +715,7 @@ export function Sidebar({
                 {/* 3. Karta trasy sjednocená do "🛡️ Doporučená bezpečná trasa" bez duplicit */}
                 <div className={`relative transition-all duration-200 ${isRoutingLoading ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
                   {isRoutingLoading && (
-                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/20 backdrop-blur-[1px] rounded-2xl">
+                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/45 rounded-2xl">
                       <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-800/95 border border-emerald-500/40 text-emerald-400 text-xs font-semibold shadow-xl">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
                         <span>Přepočítávám novou trasu...</span>
@@ -865,4 +865,4 @@ export function Sidebar({
       />
     </>
   );
-}
+});

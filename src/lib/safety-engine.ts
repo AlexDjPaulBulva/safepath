@@ -125,9 +125,33 @@ export function calculateRouteSafetyMetrics(
 
   const totalPoints = densePoints.length || 1;
 
-  // 1. Kamery: využijeme předané safetyNodes i rozsáhlou pražskou cache kamer
+  // Rychlý předvýběr vnějším obdélníkem (Bounding Box) trasy před přesnými výpočty vzdáleností
+  let routeMinLat = Infinity;
+  let routeMaxLat = -Infinity;
+  let routeMinLng = Infinity;
+  let routeMaxLng = -Infinity;
+  for (let i = 0; i < routeCoordinates.length; i++) {
+    const [rLat, rLng] = routeCoordinates[i];
+    if (rLat < routeMinLat) routeMinLat = rLat;
+    if (rLat > routeMaxLat) routeMaxLat = rLat;
+    if (rLng < routeMinLng) routeMinLng = rLng;
+    if (rLng > routeMaxLng) routeMaxLng = rLng;
+  }
+  const bboxPadLat = 0.0020; // ~220 m
+  const bboxPadLng = 0.0028; // ~200 m
+  const filterMinLat = routeMinLat - bboxPadLat;
+  const filterMaxLat = routeMaxLat + bboxPadLat;
+  const filterMinLng = routeMinLng - bboxPadLng;
+  const filterMaxLng = routeMaxLng + bboxPadLng;
+
+  // 1. Kamery: využijeme předané safetyNodes i rozsáhlou pražskou cache kamer + BBox pre-filter
   const nodeCameras = (safetyNodes || []).filter((n: any) => n.type === 'camera');
   const allCameras = nodeCameras.length >= 10 ? nodeCameras : (pragueSafetyCache.cameras || []);
+  const bboxCameras = allCameras.filter((cam: any) => {
+    const camLat = Array.isArray(cam?.coords) ? cam.coords[0] : (cam?.lat ?? 0);
+    const camLng = Array.isArray(cam?.coords) ? cam.coords[1] : (cam?.lng ?? 0);
+    return camLat >= filterMinLat && camLat <= filterMaxLat && camLng >= filterMinLng && camLng <= filterMaxLng;
+  });
 
   const camerasNearby = new Set<string | number>();
 
@@ -135,11 +159,11 @@ export function calculateRouteSafetyMetrics(
     const lat = point[0];
     const lng = point[1];
 
-    for (const cam of allCameras) {
+    for (const cam of bboxCameras) {
       const camLat = Array.isArray(cam?.coords) ? cam.coords[0] : (cam?.lat ?? 0);
       const camLng = Array.isArray(cam?.coords) ? cam.coords[1] : (cam?.lng ?? 0);
 
-      // Rychlý bbox check (cca 80m)
+      // Rychlý bodový bbox check (cca 80m)
       if (Math.abs(camLat - lat) > 0.001 || Math.abs(camLng - lng) > 0.0015) continue;
 
       const d = getDistance(lat, lng, camLat, camLng);
@@ -151,7 +175,7 @@ export function calculateRouteSafetyMetrics(
 
   // Přepočet dohledu podle reálného pokrytí křižovatek a hlavních bodů zlomu trasy
   // Vzorec: (počet_křižovatek_s_kamerou_nebo_semaforem / celkový_počet_křížení_silnice) * 100
-  const surveillanceResult = calculateIntersectionSurveillance(routeCoordinates, allCameras);
+  const surveillanceResult = calculateIntersectionSurveillance(routeCoordinates, bboxCameras);
   const cameraCoveragePercent = surveillanceResult.coveragePercent;
   const camerasNearbyCount = camerasNearby.size;
 
@@ -165,24 +189,37 @@ export function calculateRouteSafetyMetrics(
       // Park v noci se počítá jako tmavý úsek podle délky průchodu
       unlitSegmentsCount += Math.max(1, Math.floor(parkResult.distanceInMeters / 60));
     }
-    // Kontrola neosvětlených podchodů
+    // Kontrola neosvětlených podchodů s BBox pre-filtrem
     for (const zone of mockSafetyZones) {
-      if (zone.type === 'underpass') {
-        for (const point of densePoints) {
-          if (pointInPolygon([point[0], point[1]], zone.coordinates)) {
-            unlitSegmentsCount++;
-            break;
-          }
+      if (zone.type !== 'underpass') continue;
+      let zoneOverlap = false;
+      for (const zCoord of zone.coordinates) {
+        if (zCoord[0] >= filterMinLat && zCoord[0] <= filterMaxLat && zCoord[1] >= filterMinLng && zCoord[1] <= filterMaxLng) {
+          zoneOverlap = true;
+          break;
+        }
+      }
+      if (!zoneOverlap) continue;
+      for (const point of densePoints) {
+        if (pointInPolygon([point[0], point[1]], zone.coordinates)) {
+          unlitSegmentsCount++;
+          break;
         }
       }
     }
   }
 
-  // 3. Riziková místa (Unikátní incidenty do 80 m od geometrie trasy)
+  // 3. Riziková místa (Unikátní incidenty do 80 m od geometrie trasy) s BBox pre-filtrem
+  const bboxIncidents = incidentsData.filter((incident) => {
+    if (!Array.isArray(incident.coordinates) || incident.coordinates.length < 2) return false;
+    const [iLat, iLng] = incident.coordinates;
+    return iLat >= filterMinLat && iLat <= filterMaxLat && iLng >= filterMinLng && iLng <= filterMaxLng;
+  });
+
   const uniqueIncidents = new Set<string>();
   let maxIncidentSeverity = 0;
 
-  for (const incident of incidentsData) {
+  for (const incident of bboxIncidents) {
     const incLat = incident.coordinates[0];
     const incLng = incident.coordinates[1];
 
@@ -201,10 +238,16 @@ export function calculateRouteSafetyMetrics(
 
   const riskSpotsCount = uniqueIncidents.size;
 
-  // 4. Bezpečné body (Safe Havens)
-  const havens = (safetyNodes || []).filter((n: any) => n.type === 'haven');
+  // 4. Bezpečné body (Safe Havens) s BBox pre-filtrem
+  const bboxHavens = (safetyNodes || []).filter((n: any) => {
+    if (n.type !== 'haven') return false;
+    const hLat = Array.isArray(n?.coords) ? n.coords[0] : (n?.lat ?? 0);
+    const hLng = Array.isArray(n?.coords) ? n.coords[1] : (n?.lng ?? 0);
+    return hLat >= filterMinLat && hLat <= filterMaxLat && hLng >= filterMinLng && hLng <= filterMaxLng;
+  });
+
   const uniqueHavensNearby = new Set<string>();
-  for (const haven of havens) {
+  for (const haven of bboxHavens) {
     const hLat = Array.isArray(haven?.coords) ? haven.coords[0] : (haven?.lat ?? 0);
     const hLng = Array.isArray(haven?.coords) ? haven.coords[1] : (haven?.lng ?? 0);
     for (const point of densePoints) {

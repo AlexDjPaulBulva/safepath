@@ -138,7 +138,7 @@ export default function SafePathApp({
           className="fixed z-[2500] pointer-events-none flex justify-center w-full max-w-md px-4"
           style={{ top: '1rem', left: '50%', transform: 'translateX(-50%)' }}
         >
-          <div className="bg-emerald-600/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-emerald-400 backdrop-blur-md flex items-center gap-3 text-sm font-bold pointer-events-auto animate-fadeIn">
+          <div className="bg-emerald-600/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-emerald-400 flex items-center gap-3 text-sm font-bold pointer-events-auto animate-fadeIn">
             <span className="text-lg">✅</span>
             <span>{toastMessage}</span>
             <button

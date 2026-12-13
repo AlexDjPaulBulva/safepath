@@ -8,6 +8,42 @@ export const PRAGUE_CENTER_LNG_LAT: [number, number] = [14.4378, 50.0755];
 
 export const MAP_BACKGROUND_COLOR = '#f8f4f0';
 
+export const HAZARDS_LAYER_ID = 'hazards-incidents-layer';
+export const CORRIDOR_POINTS_SOURCE_ID = 'route-corridor-points-source';
+export const CORRIDOR_POINTS_LAYER_ID = 'route-corridor-points-layer';
+export const LIVE_ENTITIES_SOURCE_ID = 'live-entities-source';
+export const LIVE_ENTITIES_HALO_LAYER_ID = 'live-entities-halo-layer';
+export const LIVE_ENTITIES_LAYER_ID = 'live-entities-layer';
+export const LIVE_ENTITIES_LABEL_LAYER_ID = 'live-entities-label-layer';
+
+/**
+ * Vypočítá optimální pixelRatio pro MapLibre plátno s ohledem na výkon na slabších telefonech.
+ */
+export function getOptimalMapPixelRatio(): number {
+  if (typeof window === 'undefined') return 1;
+  const dpr = window.devicePixelRatio || 1;
+  const isMobile = window.innerWidth < 768;
+  return Math.min(dpr, isMobile ? 1.5 : 2);
+}
+
+/**
+ * Vrací výkonově optimalizované parametry inicializace MapLibre GL pro 60 FPS na desktopu i mobilu.
+ */
+export function getOptimalMapOptions() {
+  return {
+    pixelRatio: getOptimalMapPixelRatio(),
+    canvasContextAttributes: {
+      antialias: false,
+      failIfMajorPerformanceCaveat: false,
+      powerPreference: 'high-performance' as WebGLPowerPreference
+    },
+    fadeDuration: 100,
+    pitchWithRotate: false,
+    maxPitch: 0,
+    maxTileCacheSize: 50
+  };
+}
+
 // Kompaktní režim atribuce mapy, aby nedocházelo ke kolizi s tlačítkem SOS vpravo dole
 export const MAP_ATTRIBUTION_OPTIONS: maplibregl.AttributionControlOptions = {
   compact: true
@@ -59,42 +95,157 @@ export const VIBRANT_STREET_STYLE: string | maplibregl.StyleSpecification = OPEN
 const applyingStyleGuards = new WeakSet<maplibregl.Map>();
 
 /**
- * Vygeneruje ostrý canvas sprite pro přechod pro chodce (bílé pruhy zebry na tmavém podkladu).
+ * Sdílený pomocník pro registraci canvas sprite ikon do MapLibre atlasu bez duplicity kódu.
  */
-function ensureZebraCrossingIcon(map: maplibregl.Map): void {
-  if (!map || map.hasImage('zebra-crossing-icon')) return;
-
+function registerCanvasSprite(
+  map: maplibregl.Map,
+  imageId: string,
+  size: number,
+  draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+  pixelRatio: number = 2
+): void {
+  if (!map || map.hasImage(imageId)) return;
   try {
-    const size = 32;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    draw(ctx, size);
+    const imageData = ctx.getImageData(0, 0, size, size);
+    map.addImage(imageId, imageData, { pixelRatio });
+  } catch (err) {
+    console.warn(`MapCore: Nelze vytvořit ikonu ${imageId}:`, err);
+  }
+}
 
-    // Tmavý zaoblený obdélník vozovky pod zebrou pro vysoký kontrast
+/**
+ * Vygeneruje ostrý canvas sprite pro přechod pro chodce (bílé pruhy zebry na tmavém podkladu).
+ */
+function ensureZebraCrossingIcon(map: maplibregl.Map): void {
+  registerCanvasSprite(map, 'zebra-crossing-icon', 32, (ctx) => {
     ctx.fillStyle = '#334155';
     ctx.beginPath();
     ctx.roundRect(2, 4, 28, 24, 5);
     ctx.fill();
 
-    // Jemný světlý obrys
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Pruhování zebry
     ctx.fillStyle = '#ffffff';
-    const stripePositions = [6, 12, 18, 24];
-    for (const y of stripePositions) {
+    for (const y of [6, 12, 18, 24]) {
       ctx.fillRect(6, y, 20, 3);
     }
+  });
+}
 
-    const imageData = ctx.getImageData(0, 0, size, size);
-    map.addImage('zebra-crossing-icon', imageData, { pixelRatio: 2 });
-  } catch (err) {
-    console.warn('MapCore: Nelze vytvořit ikonu přechodu:', err);
-  }
+function ensureCorridorSpriteIcons(map: maplibregl.Map): void {
+  // 1. MKS kamera se směrovým kuželem záběru (míří nahoru na 0°, MapLibre otáčí dle icon-rotate)
+  registerCanvasSprite(map, 'corridor-camera-icon', 56, (ctx, size) => {
+    const c = size / 2;
+    // Kužel zorného pole směrem k vozovce
+    ctx.beginPath();
+    ctx.moveTo(c, c);
+    ctx.arc(c, c, 25, -Math.PI * 0.72, -Math.PI * 0.28);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.30)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Tmavý kruh s modrým lemem
+    ctx.beginPath();
+    ctx.arc(c, c, 13, 0, Math.PI * 2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.stroke();
+
+    // Tělo kamery + objektiv
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.roundRect(c - 6, c - 4, 9, 8, 1.5);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(c + 3, c - 1.5);
+    ctx.lineTo(c + 7, c - 4);
+    ctx.lineTo(c + 7, c + 4);
+    ctx.lineTo(c + 3, c + 1.5);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // 2. Safe Haven nouzový úkryt
+  registerCanvasSprite(map, 'corridor-haven-icon', 36, (ctx, size) => {
+    const c = size / 2;
+    ctx.beginPath();
+    ctx.arc(c, c, 15, 0, Math.PI * 2);
+    ctx.fillStyle = '#e11d48';
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#fef08a';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(c, c - 8);
+    ctx.lineTo(c - 6.5, c - 5);
+    ctx.lineTo(c - 6.5, c + 0.5);
+    ctx.quadraticCurveTo(c - 6, c + 6.5, c, c + 9);
+    ctx.quadraticCurveTo(c + 6, c + 6.5, c + 6.5, c + 0.5);
+    ctx.lineTo(c + 6.5, c - 5);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // 3. Školní zóna ZŠ (IPR Praha)
+  registerCanvasSprite(map, 'corridor-school-icon', 36, (ctx, size) => {
+    const c = size / 2;
+    ctx.beginPath();
+    ctx.arc(c, c, 15, 0, Math.PI * 2);
+    ctx.fillStyle = '#4f46e5';
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(c - 6.5, c - 6, 5.5, 11.5);
+    ctx.fillRect(c + 1, c - 6, 5.5, 11.5);
+    ctx.fillRect(c - 7, c + 5, 14, 2);
+  });
+
+  // 4. Světelně řízený přechod / semafor
+  registerCanvasSprite(map, 'corridor-traffic-icon', 36, (ctx, size) => {
+    const c = size / 2;
+    ctx.beginPath();
+    ctx.arc(c, c, 15, 0, Math.PI * 2);
+    ctx.fillStyle = '#059669';
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(c - 4.5, c - 9, 9, 18, 3);
+    ctx.fill();
+
+    const lights: Array<[number, string]> = [
+      [c - 4.5, '#ef4444'],
+      [c, '#f59e0b'],
+      [c + 4.5, '#10b981']
+    ];
+    for (const [ly, color] of lights) {
+      ctx.beginPath();
+      ctx.arc(c, ly, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  });
 }
 
 /**
@@ -777,15 +928,15 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
       existingSource.setData(fc);
     }
 
-    if (!map.getLayer('hazards-incidents-layer')) {
+    if (!map.getLayer(HAZARDS_LAYER_ID)) {
       map.addLayer({
-        id: 'hazards-incidents-layer',
+        id: HAZARDS_LAYER_ID,
         type: 'symbol',
         source: 'hazards-incidents-source',
-        minzoom: 11,
+        minzoom: 12,
         layout: {
           'icon-image': 'hazard-exclamation-icon',
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.70, 13.5, 0.86, 16, 1.02, 18, 1.14],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.72, 13.5, 0.86, 16, 1.02, 18, 1.14],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'symbol-sort-key': 100,
@@ -794,12 +945,217 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
         }
       });
     } else {
-      map.setLayoutProperty('hazards-incidents-layer', 'visibility', visible ? 'visible' : 'none');
-      map.setLayoutProperty('hazards-incidents-layer', 'icon-size', ['interpolate', ['linear'], ['zoom'], 11, 0.70, 13.5, 0.86, 16, 1.02, 18, 1.14]);
-      map.setLayoutProperty('hazards-incidents-layer', 'icon-ignore-placement', true);
+      if (map.getLayoutProperty(HAZARDS_LAYER_ID, 'visibility') !== (visible ? 'visible' : 'none')) {
+        map.setLayoutProperty(HAZARDS_LAYER_ID, 'visibility', visible ? 'visible' : 'none');
+      }
     }
   } catch (err) {
     console.warn('MapCore: Chyba při aktualizaci vrstvy rizikových míst:', err);
+  }
+}
+
+export interface CorridorGeoJSONFeatureProps {
+  id: string;
+  category: 'camera' | 'haven' | 'school' | 'traffic_light';
+  bearing: number;
+  popupHtml: string;
+}
+
+/**
+ * Aktualizuje GPU-akcelerovanou WebGL vrstvu prvků koridoru (kamery, semafory, školy, Safe Haven) s LOD od zoom >= 13.
+ */
+export function updateCorridorPointsLayer(
+  map: maplibregl.Map,
+  features: Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }>
+): void {
+  if (!map || !map.getStyle()) return;
+
+  try {
+    ensureCorridorSpriteIcons(map);
+
+    const fc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+      type: 'FeatureCollection',
+      features: features.map((f, idx) => ({
+        type: 'Feature',
+        properties: {
+          id: `${f.category}_${idx}`,
+          category: f.category,
+          bearing: Number.isFinite(f.bearing) ? f.bearing : 0,
+          popupHtml: f.popupHtml
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [f.lng, f.lat]
+        }
+      }))
+    };
+
+    const source = map.getSource(CORRIDOR_POINTS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!source) {
+      map.addSource(CORRIDOR_POINTS_SOURCE_ID, { type: 'geojson', data: fc });
+    } else {
+      source.setData(fc);
+    }
+
+    if (!map.getLayer(CORRIDOR_POINTS_LAYER_ID)) {
+      map.addLayer({
+        id: CORRIDOR_POINTS_LAYER_ID,
+        type: 'symbol',
+        source: CORRIDOR_POINTS_SOURCE_ID,
+        minzoom: 13,
+        layout: {
+          'icon-image': [
+            'match',
+            ['get', 'category'],
+            'camera', 'corridor-camera-icon',
+            'haven', 'corridor-haven-icon',
+            'school', 'corridor-school-icon',
+            'corridor-traffic-icon'
+          ],
+          'icon-rotate': [
+            'case',
+            ['==', ['get', 'category'], 'camera'],
+            ['coalesce', ['get', 'bearing'], 0],
+            0
+          ],
+          'icon-rotation-alignment': [
+            'match',
+            ['get', 'category'],
+            'camera', 'map',
+            'viewport'
+          ],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 13, 0.72, 15.5, 0.90, 18, 1.05],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true
+        }
+      });
+    }
+  } catch (err) {
+    console.warn('MapCore: Chyba při aktualizaci koridorové GeoJSON vrstvy:', err);
+  }
+}
+
+export interface LiveEntityPoint {
+  kind: 'user' | 'child' | 'avatar';
+  lng: number;
+  lat: number;
+  isOffline?: boolean;
+  label?: string;
+  popupHtml?: string;
+}
+
+/**
+ * Vykresluje dynamické entity (poloha uživatele, poloha dítěte, simulační chodec) čistě v WebGL GeoJSON vrstvách bez DOM markerů.
+ */
+export function updateLiveEntitiesLayer(map: maplibregl.Map, entities: LiveEntityPoint[]): void {
+  if (!map || !map.getStyle()) return;
+
+  try {
+    const fc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+      type: 'FeatureCollection',
+      features: entities.map((e) => ({
+        type: 'Feature',
+        properties: {
+          kind: e.kind,
+          isOffline: Boolean(e.isOffline),
+          label: e.label || '',
+          popupHtml: e.popupHtml || ''
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [e.lng, e.lat]
+        }
+      }))
+    };
+
+    const source = map.getSource(LIVE_ENTITIES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!source) {
+      map.addSource(LIVE_ENTITIES_SOURCE_ID, { type: 'geojson', data: fc });
+    } else {
+      source.setData(fc);
+    }
+
+    if (!map.getLayer(LIVE_ENTITIES_HALO_LAYER_ID)) {
+      map.addLayer({
+        id: LIVE_ENTITIES_HALO_LAYER_ID,
+        type: 'circle',
+        source: LIVE_ENTITIES_SOURCE_ID,
+        paint: {
+          'circle-radius': [
+            'match',
+            ['get', 'kind'],
+            'child', 19,
+            'avatar', 17,
+            16
+          ],
+          'circle-color': [
+            'case',
+            ['==', ['get', 'kind'], 'child'],
+            ['case', ['==', ['get', 'isOffline'], true], 'rgba(148, 163, 184, 0.35)', 'rgba(132, 204, 22, 0.35)'],
+            ['==', ['get', 'kind'], 'avatar'],
+            'rgba(16, 185, 129, 0.35)',
+            'rgba(37, 99, 235, 0.25)'
+          ],
+          'circle-stroke-width': 0
+        }
+      });
+    }
+
+    if (!map.getLayer(LIVE_ENTITIES_LAYER_ID)) {
+      map.addLayer({
+        id: LIVE_ENTITIES_LAYER_ID,
+        type: 'circle',
+        source: LIVE_ENTITIES_SOURCE_ID,
+        paint: {
+          'circle-radius': [
+            'match',
+            ['get', 'kind'],
+            'child', 11,
+            'avatar', 10,
+            8.5
+          ],
+          'circle-color': [
+            'case',
+            ['==', ['get', 'kind'], 'child'],
+            ['case', ['==', ['get', 'isOffline'], true], '#475569', '#84cc16'],
+            ['==', ['get', 'kind'], 'avatar'],
+            '#0f172a',
+            '#2563eb'
+          ],
+          'circle-stroke-color': [
+            'match',
+            ['get', 'kind'],
+            'avatar', '#10b981',
+            '#ffffff'
+          ],
+          'circle-stroke-width': 2.5
+        }
+      });
+    }
+
+    if (!map.getLayer(LIVE_ENTITIES_LABEL_LAYER_ID)) {
+      map.addLayer({
+        id: LIVE_ENTITIES_LABEL_LAYER_ID,
+        type: 'symbol',
+        source: LIVE_ENTITIES_SOURCE_ID,
+        filter: ['!=', ['get', 'label'], ''],
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-size': 10,
+          'text-offset': [0, -1.7],
+          'text-anchor': 'bottom',
+          'text-allow-overlap': true,
+          'text-ignore-placement': true
+        },
+        paint: {
+          'text-color': '#ffffff',
+          'text-halo-color': '#0f172a',
+          'text-halo-width': 2
+        }
+      });
+    }
+  } catch (err) {
+    console.warn('MapCore: Chyba při aktualizaci live GeoJSON entit:', err);
   }
 }
 
@@ -881,7 +1237,29 @@ export function restoreMissingMapCoreImage(map: maplibregl.Map, imageId: string)
     ensureZebraCrossingIcon(map);
   } else if (imageId === 'hazard-exclamation-icon') {
     ensureHazardExclamationIcon(map);
+  } else if (
+    imageId === 'corridor-camera-icon' ||
+    imageId === 'corridor-haven-icon' ||
+    imageId === 'corridor-school-icon' ||
+    imageId === 'corridor-traffic-icon'
+  ) {
+    ensureCorridorSpriteIcons(map);
   }
+}
+
+/**
+ * Rychlá O(1) kontrola před spuštěním ensureBaseStyleAndLayers uvnitř styledata událostí.
+ */
+export function isBaseStyleIntact(map: maplibregl.Map): boolean {
+  if (!map || !map.getStyle()) return false;
+  if (!map.getLayer('background')) return false;
+  if (map.getSource('openmaptiles')) {
+    return Boolean(
+      map.getLayer('pedestrian-sidewalk-corridor') &&
+      map.getLayer('pedestrian-crossings-highlight')
+    );
+  }
+  return Boolean(map.getLayer('street-base-layer'));
 }
 
 /**

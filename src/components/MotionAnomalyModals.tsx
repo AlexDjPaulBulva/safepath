@@ -37,7 +37,7 @@ export function MotionAnomalyModals({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[12000] bg-red-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+            className="fixed inset-0 z-[12000] bg-red-950/95 flex items-center justify-center p-3 sm:p-4"
           >
             <motion.div
               initial={{ scale: 0.8, y: 30 }}
@@ -85,7 +85,7 @@ export function MotionAnomalyModals({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
             style={{ top: 'calc(4.5rem + env(safe-area-inset-top, 0px))' }}
-            className="fixed left-1/2 -translate-x-1/2 z-[1050] bg-amber-950/95 border-2 border-amber-500 rounded-2xl px-4 sm:px-5 py-2.5 sm:py-3 shadow-[0_0_30px_rgba(245,158,11,0.5)] backdrop-blur-md flex items-center gap-2.5 sm:gap-3 text-amber-200 max-w-[calc(100vw-1.5rem)] w-auto"
+            className="fixed left-1/2 -translate-x-1/2 z-[1050] bg-amber-950/95 border-2 border-amber-500 rounded-2xl px-4 sm:px-5 py-2.5 sm:py-3 shadow-[0_0_30px_rgba(245,158,11,0.5)] flex items-center gap-2.5 sm:gap-3 text-amber-200 max-w-[calc(100vw-1.5rem)] w-auto"
           >
             <span className="text-2xl animate-pulse shrink-0">🏃‍♀️</span>
             <div>
@@ -112,7 +112,7 @@ export function MotionAnomalyModals({
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            className="fixed left-3 right-3 sm:left-auto sm:right-4 md:right-6 bottom-[calc(var(--bottom-sheet-height,9.5rem)+12rem+env(safe-area-inset-bottom,0px))] z-[1050] bg-slate-900/95 border-2 border-indigo-500 rounded-2xl p-3 sm:p-4 shadow-2xl backdrop-blur-md w-auto sm:w-[23rem] md:w-[24rem] text-slate-100 flex items-center justify-between gap-3"
+            className="fixed left-3 right-3 sm:left-auto sm:right-4 md:right-6 bottom-[calc(var(--bottom-sheet-height,9.5rem)+12rem+env(safe-area-inset-bottom,0px))] z-[1050] bg-slate-900/95 border-2 border-indigo-500 rounded-2xl p-3 sm:p-4 shadow-2xl w-auto sm:w-[23rem] md:w-[24rem] text-slate-100 flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="text-2xl sm:text-3xl shrink-0">⏱️</span>
@@ -144,7 +144,7 @@ export function MotionAnomalyModals({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
             style={{ top: 'calc(0.75rem + env(safe-area-inset-top, 0px))' }}
-            className="fixed left-1/2 -translate-x-1/2 md:left-[calc(50%+200px)] z-[1100] bg-gradient-to-r from-amber-950/95 via-red-950/95 to-amber-950/95 border-2 border-amber-400 rounded-2xl px-4 sm:px-6 py-2.5 sm:py-3 shadow-[0_0_35px_rgba(245,158,11,0.6)] backdrop-blur-md flex items-center gap-3 text-white max-w-[calc(100vw-1.5rem)] w-auto"
+            className="fixed left-1/2 -translate-x-1/2 md:left-[calc(50%+200px)] z-[1100] bg-gradient-to-r from-amber-950 via-red-950 to-amber-950 border-2 border-amber-400 rounded-2xl px-4 sm:px-6 py-2.5 sm:py-3 shadow-[0_0_35px_rgba(245,158,11,0.6)] flex items-center gap-3 text-white max-w-[calc(100vw-1.5rem)] w-auto"
           >
             <span className="text-2xl animate-spin shrink-0">⚠️</span>
             <div className="min-w-0">

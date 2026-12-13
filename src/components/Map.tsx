@@ -34,13 +34,20 @@ import {
   VIBRANT_STREET_STYLE,
   RASTER_FALLBACK_STYLE,
   MAP_ATTRIBUTION_OPTIONS,
+  HAZARDS_LAYER_ID,
+  CORRIDOR_POINTS_LAYER_ID,
+  LIVE_ENTITIES_LAYER_ID,
+  LiveEntityPoint,
+  getOptimalMapOptions,
+  isBaseStyleIntact,
   ensureBaseStyleAndLayers,
   updateCrossingsOverlayData,
   getAllPragueHazards,
   updateHazardsOverlayLayer,
+  updateCorridorPointsLayer,
+  updateLiveEntitiesLayer,
   buildHazardPopupHtml,
-  restoreMissingMapCoreImage,
-  MAP_BACKGROUND_COLOR
+  restoreMissingMapCoreImage
 } from './map/MapCore';
 import { getSafetyDataFusion } from '../lib/safetyDataFusion';
 
@@ -170,9 +177,7 @@ function getCameraAzimuth(cam: { lat: number; lng: number; direction?: number },
   return Math.round(angle);
 }
 
-export function Map(props: MapEngineProps) {
-  console.log('DEBUG SAFE PATH DATA:', props.routeCoordinates);
-
+export const Map = React.memo(function Map(props: MapEngineProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
@@ -180,24 +185,22 @@ export function Map(props: MapEngineProps) {
   const lastFittedRouteIdRef = useRef<string | null>(null);
   const userInteractedRef = useRef<boolean>(false);
 
-  // Zásada čisté mapy: správa aktivních koridorových markerů bez memory leaků
+  // Zásada čisté mapy: správa aktivních koridorových prvků přes WebGL GeoJSON (bez DOM markerů)
   interface CorridorFeatureItem {
     type: 'camera' | 'traffic_light' | 'school' | 'hazard' | 'haven';
     lng: number;
     lat: number;
-    marker?: maplibregl.Marker;
-    popup?: maplibregl.Popup;
     popupHtml?: string;
     distanceAlongRoute: number;
   }
-  const corridorMarkersRef = useRef<maplibregl.Marker[]>([]);
   const corridorFeaturesRef = useRef<CorridorFeatureItem[]>([]);
+  const corridorGeoFeaturesRef = useRef<Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }>>([]);
+  const liveEntitiesRef = useRef<LiveEntityPoint[]>([]);
   const activeHazardPopupRef = useRef<maplibregl.Popup | null>(null);
   const validCoordsRef = useRef<[number, number][]>([]);
   const clearCorridorElements = () => {
-    corridorMarkersRef.current.forEach((marker) => marker.remove());
-    corridorMarkersRef.current = [];
     corridorFeaturesRef.current = [];
+    corridorGeoFeaturesRef.current = [];
   };
 
   // References pro zamezení stale closures při kliknutí do mapy
@@ -235,12 +238,9 @@ export function Map(props: MapEngineProps) {
   useEffect(() => { onSelectStartRef.current = props.onSelectStart; }, [props.onSelectStart]);
   useEffect(() => { onSelectEndRef.current = props.onSelectEnd; }, [props.onSelectEnd]);
 
-  // Markers refs pro správu životního cyklu v MapLibre GL
-  const userPuckMarkerRef = useRef<maplibregl.Marker | null>(null);
+  // Jako HTML DOM markery ponecháváme pouze • START a • CÍL; ostatní ikony vykresluje WebGL
   const startMarkerRef = useRef<maplibregl.Marker | null>(null);
   const endMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const childLiveMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const avatarMarkerRef = useRef<maplibregl.Marker | null>(null);
 
   const activeMode = useAppStore((state) => state.activeMode);
   const storePairedCode = useAppStore((state) => state.pairedChildCode);
@@ -540,6 +540,7 @@ export function Map(props: MapEngineProps) {
 
     let hasFallenBackToRaster = false;
 
+    const optimalMapOptions = getOptimalMapOptions();
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
       style: VIBRANT_STREET_STYLE,
@@ -548,20 +549,17 @@ export function Map(props: MapEngineProps) {
       maxZoom: 19,
       pitch: 0,
       bearing: 0,
-      pitchWithRotate: true,
       touchZoomRotate: true,
       boxZoom: false,
-      maxPitch: 35,
       attributionControl: false,
-      failIfMajorPerformanceCaveat: false,
-      ...({ antialias: true } as any)
+      ...optimalMapOptions
     });
 
     // Kompaktní atribuce umístěná vlevo od tlačítka SAFE HAVEN (SOS) bez překryvu
     map.addControl(new maplibregl.AttributionControl(MAP_ATTRIBUTION_OPTIONS), 'bottom-right');
 
     // Navigační kompas v pravém horním rohu
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
 
     const activeHazardPopup = new maplibregl.Popup({
       offset: 18,
@@ -591,13 +589,31 @@ export function Map(props: MapEngineProps) {
       activeHazardPopup.setLngLat([hLng, hLat]).setHTML(html).addTo(map);
     };
 
-    map.on('mouseenter', 'hazards-incidents-layer', () => {
-      map.getCanvas().style.cursor = 'pointer';
-    });
-    map.on('mouseleave', 'hazards-incidents-layer', () => {
-      map.getCanvas().style.cursor = '';
-    });
-    map.on('click', 'hazards-incidents-layer', openHazardPopup);
+    const openGeoFeaturePopup = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      const feature = e.features?.[0];
+      if (!feature || feature.geometry.type !== 'Point') return;
+      const popupHtml = feature.properties?.popupHtml;
+      if (!popupHtml) return;
+      const [fLng, fLat] = feature.geometry.coordinates as [number, number];
+      activeHazardPopup.setLngLat([fLng, fLat]).setHTML(String(popupHtml)).addTo(map);
+    };
+
+    const bindInteractiveCursor = (layerId: string) => {
+      map.on('mouseenter', layerId, () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', layerId, () => {
+        map.getCanvas().style.cursor = '';
+      });
+    };
+
+    bindInteractiveCursor(HAZARDS_LAYER_ID);
+    bindInteractiveCursor(CORRIDOR_POINTS_LAYER_ID);
+    bindInteractiveCursor(LIVE_ENTITIES_LAYER_ID);
+
+    map.on('click', HAZARDS_LAYER_ID, openHazardPopup);
+    map.on('click', CORRIDOR_POINTS_LAYER_ID, openGeoFeaturePopup);
+    map.on('click', LIVE_ENTITIES_LAYER_ID, openGeoFeaturePopup);
 
     map.on('load', () => {
       map.resize();
@@ -605,6 +621,8 @@ export function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
       updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+      updateCorridorPointsLayer(map, corridorGeoFeaturesRef.current);
+      updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
@@ -621,6 +639,8 @@ export function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
       updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+      updateCorridorPointsLayer(map, corridorGeoFeaturesRef.current);
+      updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
@@ -631,9 +651,11 @@ export function Map(props: MapEngineProps) {
       }
     });
 
-    // Ochrana stylu a vrstev trasy při změnách styledata (nikdy nedovolí zmizení podkladu či černé pozadí)
+    // Ochrana stylu a vrstev trasy při změnách styledata (pouze pokud chybí základní vrstva – neopakuje se v cyklu)
     map.on('styledata', () => {
-      ensureBaseStyleAndLayers(map);
+      if (!isBaseStyleIntact(map)) {
+        ensureBaseStyleAndLayers(map);
+      }
     });
 
     // Zotavení vlastních canvas ikon (pěší tečky, zebry, červené vykřičníky), pokud je MapLibre vyžádá po reloadu stylu/atlasu
@@ -738,6 +760,8 @@ export function Map(props: MapEngineProps) {
       clearTimeout(resizeTimer1);
       clearTimeout(resizeTimer2);
       clearTimeout(resizeTimer3);
+      stopRouteBreathing(mapRef.current);
+      resetRouteRenderCache(mapRef.current);
       setIsMapLoaded(false);
       clearCorridorElements();
       if (startMarkerRef.current) {
@@ -747,18 +771,6 @@ export function Map(props: MapEngineProps) {
       if (endMarkerRef.current) {
         endMarkerRef.current.remove();
         endMarkerRef.current = null;
-      }
-      if (userPuckMarkerRef.current) {
-        userPuckMarkerRef.current.remove();
-        userPuckMarkerRef.current = null;
-      }
-      if (childLiveMarkerRef.current) {
-        childLiveMarkerRef.current.remove();
-        childLiveMarkerRef.current = null;
-      }
-      if (avatarMarkerRef.current) {
-        avatarMarkerRef.current.remove();
-        avatarMarkerRef.current = null;
       }
       if (mapRef.current) {
         mapRef.current.remove();
@@ -994,61 +1006,17 @@ export function Map(props: MapEngineProps) {
     }
   }, [props.recenterTrigger, props.center, isMapLoaded, validCoords]);
 
-  // 4. Navigační puk polohy uživatele / dítěte s rotací šipky
+  // 4. Course-Up rotace mapy při navigaci (bez překreslování DOM markerů)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const loc = currentNavPosition || props.userLocation;
-    if (!loc) {
-      if (userPuckMarkerRef.current) {
-        userPuckMarkerRef.current.remove();
-        userPuckMarkerRef.current = null;
-      }
-      return;
-    }
-
-    if (!userPuckMarkerRef.current) {
-      const puckEl = document.createElement('div');
-      puckEl.className = 'safepath-nav-puck-container';
-      puckEl.style.width = '44px';
-      puckEl.style.height = '44px';
-      puckEl.style.position = 'relative';
-      puckEl.style.display = 'flex';
-      puckEl.style.alignItems = 'center';
-      puckEl.style.justifyContent = 'center';
-      puckEl.style.pointerEvents = 'none';
-
-      puckEl.innerHTML = `
-        <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: rgba(37, 99, 235, 0.25); animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-        <div style="position: absolute; width: 22px; height: 22px; border-radius: 50%; background-color: #2563eb; border: 2.5px solid #ffffff; box-shadow: 0 0 12px rgba(37, 99, 235, 0.8), 0 2px 6px rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center;">
-          <svg viewBox="0 0 24 24" width="12" height="12" style="display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.4));">
-            <path d="M12 3 L20 20 L12 16 L4 20 Z" fill="#ffffff" />
-          </svg>
-        </div>
-      `;
-
-      userPuckMarkerRef.current = new maplibregl.Marker({
-        element: puckEl,
-        rotationAlignment: 'map'
-      })
-        .setLngLat([loc.lng, loc.lat])
-        .addTo(map);
-    } else {
-      userPuckMarkerRef.current.setLngLat([loc.lng, loc.lat]);
-    }
-
-    // Rotace směrové šipky puku
-    if (typeof effectiveHeading === 'number') {
-      userPuckMarkerRef.current.setRotation(effectiveHeading);
-    }
-
-    // 5. Course-Up režim: plynulé natáčení mapy podle chůze dítěte
-    if (isCourseUp && typeof effectiveHeading === 'number') {
+    if (loc && isCourseUp && typeof effectiveHeading === 'number') {
       map.easeTo({
         center: [loc.lng, loc.lat],
         bearing: effectiveHeading,
-        pitch: 30,
+        pitch: 0,
         duration: 800
       });
     }
@@ -1102,13 +1070,16 @@ export function Map(props: MapEngineProps) {
     }
   }, [props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng, isMapLoaded]);
 
-  // 7. Vykreslení bezpečnostních odznaků podél trasy
+  // 7. Vykreslení bezpečnostních odznaků podél trasy čistě v GPU GeoJSON vrstvě (bez HTML DOM markerů)
   useEffect(() => {
-    // 1. Vyčištění
-    corridorMarkersRef.current.forEach(m => m.remove());
-    corridorMarkersRef.current = [];
+    corridorFeaturesRef.current = [];
+    corridorGeoFeaturesRef.current = [];
+    const map = mapRef.current;
 
     if (!validCoords || validCoords.length < 2) {
+      if (map && map.getStyle()) {
+        updateCorridorPointsLayer(map, []);
+      }
       setActiveSafetyStats({
         camerasCount: 0,
         crossingsCount: 0,
@@ -1233,7 +1204,9 @@ export function Map(props: MapEngineProps) {
       });
     });
 
-    // 6. Vykreslení vektorových markerů s FOV radarem a Popupy
+    // 6. Vytvoření GeoJSON prvků pro GPU vrstvu (žádné DOM markery ani zoom event listenery)
+    const geoFeatures: Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }> = [];
+
     corridorPoints.forEach((pt: any) => {
       const pLng = Number(pt.lng ?? pt.longitude ?? pt.lon);
       const pLat = Number(pt.lat ?? pt.latitude);
@@ -1241,70 +1214,32 @@ export function Map(props: MapEngineProps) {
       const isHaven = havens.includes(pt);
       const isSchool = schools.includes(pt);
 
-      const el = document.createElement('div');
-      el.className = 'safepath-corridor-marker';
-      el.style.cssText = 'position: relative; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,0.35); cursor: pointer; z-index: 30; transition: transform 0.15s ease;';
-
+      let category: 'camera' | 'haven' | 'school' | 'traffic_light' = 'traffic_light';
+      let bearing = 0;
       let popupContent = '';
 
       if (isCam) {
-        const azimuth = getCameraAzimuth({ lat: pLat, lng: pLng, direction: pt.direction }, validCoords);
-        el.style.background = '#0f172a';
-        el.style.border = '2px solid #38bdf8';
-        el.innerHTML = `
-          <div style="position: absolute; width: 52px; height: 52px; top: -12px; left: -12px; pointer-events: none; transform: rotate(${azimuth}deg); transform-origin: 26px 26px; z-index: -1;">
-            <svg width="52" height="52" viewBox="0 0 52 52">
-              <path d="M 26 26 L 13 4 A 25 25 0 0 1 39 4 Z" fill="rgba(56, 189, 248, 0.3)" stroke="rgba(56, 189, 248, 0.75)" stroke-width="1" stroke-dasharray="2,2"/>
-            </svg>
-          </div>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
-            <circle cx="12" cy="13" r="3"/>
-          </svg>
-        `;
+        category = 'camera';
+        bearing = getCameraAzimuth({ lat: pLat, lng: pLng, direction: pt.direction }, validCoords);
         popupContent = `<div class="p-1 text-xs"><b class="text-sky-600">📹 ${pt.name || 'Dohledová MKS kamera'}</b><div class="text-slate-500 text-[11px] mt-0.5">Pod dohledem PČR / Městské policie</div></div>`;
       } else if (isHaven) {
-        el.style.background = '#e11d48';
-        el.style.border = '2px solid #fef08a';
-        el.style.boxShadow = '0 0 12px rgba(225,29,72,0.6)';
-        el.innerHTML = `
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="#ffffff">
-            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
-          </svg>
-        `;
+        category = 'haven';
         popupContent = `<div class="p-1 text-xs"><b class="text-rose-600">🛡️ Safe Haven: ${pt.name || 'Nouzový úkryt'}</b><div class="text-slate-500 text-[11px] mt-0.5">${pt.description || 'Ověřené bezpečné místo pro dítě'}</div></div>`;
       } else if (isSchool) {
-        el.style.background = '#4f46e5';
-        el.style.border = '2px solid #ffffff';
-        el.innerHTML = `
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-          </svg>
-        `;
+        category = 'school';
         popupContent = `<div class="p-1 text-xs"><b class="text-indigo-600">🎒 Školní zóna: ${pt.name || 'ZŠ'}</b><div class="text-slate-500 text-[11px] mt-0.5">${pt.description || 'Chráněný koridor pro školáky (IPR Praha)'}</div></div>`;
       } else {
-        el.style.background = '#059669';
-        el.style.border = '2px solid #ffffff';
-        el.innerHTML = `
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="7" y="2" width="10" height="20" rx="3"/>
-            <circle cx="12" cy="7" r="1.5" fill="#ef4444"/>
-            <circle cx="12" cy="12" r="1.5" fill="#f59e0b"/>
-            <circle cx="12" cy="17" r="1.5" fill="#10b981"/>
-          </svg>
-        `;
+        category = 'traffic_light';
         popupContent = `<div class="p-1 text-xs"><b class="text-emerald-700">🚦 Světelně řízený přechod</b><div class="text-slate-500 text-[11px] mt-0.5">Bezpečný přechod se signalizací</div></div>`;
       }
 
-      const popup = new maplibregl.Popup({ offset: 14, closeButton: false }).setHTML(popupContent);
-
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([pLng, pLat])
-        .setPopup(popup)
-        .addTo(mapRef.current!);
-
-      corridorMarkersRef.current.push(marker);
+      geoFeatures.push({
+        lng: pLng,
+        lat: pLat,
+        category,
+        bearing,
+        popupHtml: popupContent
+      });
 
       let distAlong = 0;
       let minD = Infinity;
@@ -1317,42 +1252,32 @@ export function Map(props: MapEngineProps) {
       }
 
       corridorFeaturesRef.current.push({
-        type: isCam ? 'camera' : isHaven ? 'haven' : isSchool ? 'school' : 'traffic_light',
+        type: category,
         lng: pLng,
         lat: pLat,
-        marker,
-        popup,
+        popupHtml: popupContent,
         distanceAlongRoute: distAlong
       });
     });
 
     corridorFeaturesRef.current.sort((a, b) => a.distanceAlongRoute - b.distanceAlongRoute);
+    corridorGeoFeaturesRef.current = geoFeatures;
 
-    // 7. Úroveň detailů podle přiblížení (LOD)
-    const handleZoomLOD = () => {
-      const zoom = mapRef.current?.getZoom() ?? 14;
-      const showDetails = zoom >= 13.2;
-      corridorMarkersRef.current.forEach(m => {
-        const dom = m.getElement();
-        if (dom) dom.style.display = showDetails ? 'flex' : 'none';
-      });
-    };
-
-    mapRef.current?.on('zoom', handleZoomLOD);
-    handleZoomLOD();
+    if (map && isMapLoaded) {
+      updateCorridorPointsLayer(map, geoFeatures);
+    }
 
     return () => {
-      mapRef.current?.off('zoom', handleZoomLOD);
-      corridorMarkersRef.current.forEach(m => m.remove());
-      corridorMarkersRef.current = [];
       corridorFeaturesRef.current = [];
+      corridorGeoFeaturesRef.current = [];
     };
   }, [
-    validCoords, 
-    activeRoute, 
-    props.osmCameras, 
-    props.safetyNodes, 
+    validCoords,
+    activeRoute,
+    props.osmCameras,
+    props.safetyNodes,
     props.safeHavens,
+    isMapLoaded,
     setActiveSafetyStats
   ]);
 
@@ -1361,21 +1286,12 @@ export function Map(props: MapEngineProps) {
     const map = mapRef.current;
     if (!map) return;
 
-    // Najít body daného typu na trase
-    const matching = corridorFeaturesRef.current.filter(item => {
-      if (featureType === 'camera') return item.type === 'camera';
-      if (featureType === 'traffic_light') return item.type === 'traffic_light';
-      if (featureType === 'hazard') return item.type === 'hazard';
-      if (featureType === 'school') return item.type === 'school';
-      return false;
-    });
+    const matching = corridorFeaturesRef.current.filter(item => item.type === featureType);
 
     if (matching.length > 0) {
-      // První prvek tohoto typu na trase od startu
       const target = matching[0];
       const lngLat: [number, number] = [target.lng, target.lat];
 
-      // Plynulý přesun kamery (flyTo) na prvek
       map.flyTo({
         center: lngLat,
         zoom: Math.max(map.getZoom(), 16),
@@ -1383,21 +1299,7 @@ export function Map(props: MapEngineProps) {
         essential: true
       });
 
-      // Zviditelnit marker i při menším přiblížení a zvýraznit animací (pokud jde o DOM marker)
-      if (target.marker) {
-        const el = target.marker.getElement();
-        if (el) {
-          el.style.display = 'flex';
-          el.style.transform = 'scale(1.5)';
-          setTimeout(() => {
-            if (el) el.style.transform = 'scale(1)';
-          }, 400);
-        }
-
-        if (target.popup && !target.popup.isOpen()) {
-          target.marker.togglePopup();
-        }
-      } else if (target.popupHtml && activeHazardPopupRef.current) {
+      if (target.popupHtml && activeHazardPopupRef.current) {
         activeHazardPopupRef.current.setLngLat(lngLat).setHTML(target.popupHtml).addTo(map);
       }
       return;
@@ -1436,123 +1338,104 @@ export function Map(props: MapEngineProps) {
     }
   };
 
+  const focusOnFeatureRef = useRef(focusOnFeature);
+  focusOnFeatureRef.current = focusOnFeature;
+
   // Reakce na triggery centrování na prvek (z props, store nebo eventu)
   useEffect(() => {
     if (props.focusFeatureTrigger?.featureType) {
-      focusOnFeature(props.focusFeatureTrigger.featureType);
+      focusOnFeatureRef.current(props.focusFeatureTrigger.featureType);
     }
   }, [props.focusFeatureTrigger]);
 
   const storeFocusTrigger = useAppStore((state) => state.focusedFeatureTrigger);
   useEffect(() => {
     if (storeFocusTrigger?.featureType) {
-      focusOnFeature(storeFocusTrigger.featureType);
+      focusOnFeatureRef.current(storeFocusTrigger.featureType);
     }
   }, [storeFocusTrigger]);
 
   useEffect(() => {
     const handleCustomFocus = (e: any) => {
       if (e?.detail?.featureType) {
-        focusOnFeature(e.detail.featureType);
+        focusOnFeatureRef.current(e.detail.featureType);
       }
     };
     window.addEventListener('safepath:focus-feature', handleCustomFocus);
     return () => window.removeEventListener('safepath:focus-feature', handleCustomFocus);
   }, []);
 
-  // 9. Živý marker dítěte pro rodičovský režim
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
+  // 9. Sjednocená GPU WebGL vrstva dynamických entit (poloha uživatele, živé dítě, simulační chodec) bez DOM markerů
+  const liveEntities = useMemo<LiveEntityPoint[]>(() => {
+    const list: LiveEntityPoint[] = [];
+    const navLoc = currentNavPosition || props.userLocation;
+    if (navLoc && Number.isFinite(navLoc.lng) && Number.isFinite(navLoc.lat)) {
+      list.push({ kind: 'user', lng: navLoc.lng, lat: navLoc.lat });
+    }
 
-    if (!effectiveChildLocation) {
-      if (childLiveMarkerRef.current) {
-        childLiveMarkerRef.current.remove();
-        childLiveMarkerRef.current = null;
+    if (effectiveChildLocation && Number.isFinite(effectiveChildLocation.lng) && Number.isFinite(effectiveChildLocation.lat)) {
+      const isOffline = Boolean(effectiveChildLocation.isOffline);
+      list.push({
+        kind: 'child',
+        lng: effectiveChildLocation.lng,
+        lat: effectiveChildLocation.lat,
+        isOffline,
+        label: isOffline ? 'OFFLINE' : 'DÍTĚ',
+        popupHtml: `
+          <div style="font-family: sans-serif; color: #0f172a; padding: 4px; font-size: 11px;">
+            <div style="font-weight: bold; font-size: 12px; margin-bottom: 2px; color: ${isOffline ? '#64748b' : '#4d7c0f'};">
+              ${isOffline ? '⚠️ Dítě (Offline / Ztráta signálu)' : '👶 Dítě (Živý GPS signál)'}
+            </div>
+            <div>Souřadnice: ${effectiveChildLocation.lat.toFixed(5)}, ${effectiveChildLocation.lng.toFixed(5)}</div>
+            <div>Baterie: <b>${effectiveChildLocation.battery ?? 85} %</b></div>
+            <div style="font-weight: bold; margin-top: 4px; color: ${effectiveChildLocation.inCorridor !== false ? '#15803d' : '#b91c1c'};">
+              ${effectiveChildLocation.inCorridor !== false ? '✓ V bezpečnostním koridoru' : '🚨 Odchýleno z trasy!'}
+            </div>
+          </div>
+        `
+      });
+    }
+
+    if (props.isSimulating && activeRoute?.segments && activeRoute.segments.length > 0) {
+      let simLat: number | null = null;
+      let simLng: number | null = null;
+      if (props.childDeviation) {
+        simLat = props.childDeviation.lat;
+        simLng = props.childDeviation.lng;
+      } else {
+        const pt = getPointAlongRoute(activeRoute.segments, props.simulationProgress ?? 0);
+        if (pt) {
+          [simLat, simLng] = pt;
+        }
       }
-      return;
-    }
-
-    const isOffline = Boolean(effectiveChildLocation.isOffline);
-
-    if (!childLiveMarkerRef.current) {
-      const el = document.createElement('div');
-      el.className = 'safepath-child-live-marker';
-      el.innerHTML = `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer;">
-          <div style="position: absolute; width: 38px; height: 38px; border-radius: 50%; background: ${isOffline ? 'rgba(148, 163, 184, 0.4)' : 'rgba(163, 230, 53, 0.5)'}; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-          <div style="position: absolute; top: -22px; background: #0f172a; border: 1px solid ${isOffline ? '#64748b' : '#84cc16'}; color: ${isOffline ? '#cbd5e1' : '#bef264'}; font-size: 10px; font-weight: 900; padding: 1px 6px; border-radius: 12px; text-transform: uppercase; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.5);">
-            ${isOffline ? 'Offline' : 'Dítě'}
-          </div>
-          <div style="width: 30px; height: 30px; border-radius: 50%; background: ${isOffline ? '#475569' : 'linear-gradient(135deg, #84cc16, #eab308)'}; border: 2.5px solid #ffffff; box-shadow: 0 0 15px ${isOffline ? 'rgba(100,116,139,0.8)' : 'rgba(132,204,22,0.8)'}; display: flex; align-items: center; justify-content: center; font-size: 15px;">
-            ${isOffline ? '⚠️' : '👶'}
-          </div>
-        </div>
-      `;
-
-      const popup = new maplibregl.Popup({ offset: 18 }).setHTML(`
-        <div style="font-family: sans-serif; color: #0f172a; padding: 4px; font-size: 11px;">
-          <div style="font-weight: bold; font-size: 12px; margin-bottom: 2px; color: ${isOffline ? '#64748b' : '#4d7c0f'};">
-            ${isOffline ? '⚠️ Dítě (Offline / Ztráta signálu)' : '👶 Dítě (Živý GPS signál)'}
-          </div>
-          <div>Souřadnice: ${effectiveChildLocation.lat.toFixed(5)}, ${effectiveChildLocation.lng.toFixed(5)}</div>
-          <div>Baterie: <b>${effectiveChildLocation.battery ?? 85} %</b></div>
-          <div style="font-weight: bold; margin-top: 4px; color: ${effectiveChildLocation.inCorridor !== false ? '#15803d' : '#b91c1c'};">
-            ${effectiveChildLocation.inCorridor !== false ? '✓ V bezpečnostním koridoru' : '🚨 Odchýleno z trasy!'}
-          </div>
-        </div>
-      `);
-
-      childLiveMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([effectiveChildLocation.lng, effectiveChildLocation.lat])
-        .setPopup(popup)
-        .addTo(map);
-    } else {
-      childLiveMarkerRef.current.setLngLat([effectiveChildLocation.lng, effectiveChildLocation.lat]);
-    }
-  }, [effectiveChildLocation]);
-
-  // 10. Avatar simulace průchodu trasou
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    if (!props.isSimulating || !activeRoute?.segments || activeRoute.segments.length === 0) {
-      if (avatarMarkerRef.current) {
-        avatarMarkerRef.current.remove();
-        avatarMarkerRef.current = null;
+      if (simLat !== null && simLng !== null) {
+        list.push({
+          kind: 'avatar',
+          lng: simLng,
+          lat: simLat,
+          label: isParentMode ? 'Dítě' : 'Chodec'
+        });
       }
-      return;
     }
 
-    let simLat: number;
-    let simLng: number;
-    if (props.childDeviation) {
-      simLat = props.childDeviation.lat;
-      simLng = props.childDeviation.lng;
-    } else {
-      const pt = getPointAlongRoute(activeRoute.segments, props.simulationProgress ?? 0);
-      if (!pt) return;
-      [simLat, simLng] = pt;
-    }
+    return list;
+  }, [
+    currentNavPosition,
+    props.userLocation,
+    effectiveChildLocation,
+    props.isSimulating,
+    activeRoute?.segments,
+    props.simulationProgress,
+    props.childDeviation,
+    isParentMode
+  ]);
 
-    if (!avatarMarkerRef.current) {
-      const el = document.createElement('div');
-      el.innerHTML = `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center;">
-          <div style="position: absolute; width: 34px; height: 34px; border-radius: 50%; background: rgba(52, 211, 153, 0.4); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-          <div style="width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px solid #10b981; box-shadow: 0 0 12px rgba(16,185,129,0.8); display: flex; align-items: center; justify-content: center; font-size: 15px;">
-            ${isParentMode ? '👧' : '🚶'}
-          </div>
-        </div>
-      `;
-      avatarMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([simLng, simLat])
-        .addTo(map);
-    } else {
-      avatarMarkerRef.current.setLngLat([simLng, simLat]);
-    }
-  }, [props.isSimulating, activeRoute?.segments, props.simulationProgress, props.childDeviation, isParentMode]);
+  useEffect(() => {
+    liveEntitiesRef.current = liveEntities;
+    const map = mapRef.current;
+    if (!map || !isMapLoaded) return;
+    updateLiveEntitiesLayer(map, liveEntities);
+  }, [liveEntities, isMapLoaded]);
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none bg-[#f8f4f0]">
@@ -1568,8 +1451,8 @@ export function Map(props: MapEngineProps) {
             if (next && mapRef.current) {
               mapRef.current.easeTo({
                 bearing: effectiveHeading ?? mapRef.current.getBearing(),
-                pitch: 30,
-                duration: 800
+                pitch: 0,
+                duration: 600
               });
             } else if (mapRef.current) {
               mapRef.current.easeTo({
@@ -1581,12 +1464,12 @@ export function Map(props: MapEngineProps) {
             return next;
           });
         }}
-        className={`absolute top-3.5 right-14 z-[400] px-3 py-1.5 rounded-xl text-xs font-bold shadow-xl backdrop-blur-md border transition-all flex items-center gap-1.5 active:scale-95 ${
+        className={`absolute top-3.5 right-14 z-[400] px-3 py-1.5 rounded-xl text-xs font-bold shadow-xl border transition-all flex items-center gap-1.5 active:scale-95 ${
           isCourseUp
             ? 'bg-emerald-600/95 text-white border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.5)]'
-            : 'bg-slate-900/90 text-slate-300 border-slate-700/80 hover:text-white hover:bg-slate-800'
+            : 'bg-slate-900/95 text-slate-300 border-slate-700/90 hover:text-white hover:bg-slate-800'
         }`}
-        title={isCourseUp ? 'Vypnout sledování směru (srovnat na sever)' : 'Sledovat směr chůze (3D perspektiva)'}
+        title={isCourseUp ? 'Vypnout sledování směru (srovnat na sever)' : 'Sledovat směr chůze'}
       >
         <span className={isCourseUp ? 'animate-pulse text-sm' : 'text-sm'}>🧭</span>
         <span className="hidden sm:inline font-semibold">
@@ -1597,7 +1480,7 @@ export function Map(props: MapEngineProps) {
       {/* Stavový pruh při výběru bodů trasy (kompletně skryt, pokud existuje start i cíl NEBO vypočtená trasa) */}
       {showSelectionBanner && (
         <div
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-[2600] bg-slate-900/95 border-2 border-emerald-400 text-white px-5 py-2.5 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-2.5 animate-bounce pointer-events-auto"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[2600] bg-slate-900/95 border-2 border-emerald-400 text-white px-5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2.5 animate-bounce pointer-events-auto"
           role="status"
         >
           <span className="text-emerald-400 text-base">🟢</span>
@@ -1612,7 +1495,7 @@ export function Map(props: MapEngineProps) {
       {/* Vizuální notifikace naposledy proneseného hlasového pokynu */}
       {isVoiceEnabled && visibleSpokenText && (
         <div
-          className="fixed top-16 md:top-20 left-1/2 -translate-x-1/2 z-[2500] max-w-sm w-[90%] bg-slate-900/95 border-2 border-emerald-400 text-white px-4 py-2.5 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3 animate-fadeIn pointer-events-auto"
+          className="fixed top-16 md:top-20 left-1/2 -translate-x-1/2 z-[2500] max-w-sm w-[90%] bg-slate-900/95 border-2 border-emerald-400 text-white px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 animate-fadeIn pointer-events-auto"
           role="status"
         >
           <span className="text-xl animate-pulse flex-shrink-0">🔊</span>
@@ -1648,7 +1531,7 @@ export function Map(props: MapEngineProps) {
           {/* SafePass krizové hlášení */}
           {childData?.safePassCrisisReport && (
             <div
-              className="w-full bg-emerald-950/95 text-white px-5 py-3.5 rounded-2xl shadow-[0_0_35px_rgba(16,185,129,0.7)] border-2 border-emerald-400 backdrop-blur-md flex items-center gap-3 animate-bounce pointer-events-auto"
+              className="w-full bg-emerald-950/95 text-white px-5 py-3.5 rounded-2xl shadow-[0_0_35px_rgba(16,185,129,0.7)] border-2 border-emerald-400 flex items-center gap-3 animate-bounce pointer-events-auto"
               role="alert"
             >
               <span className="text-3xl flex-shrink-0">📍</span>
@@ -1669,7 +1552,7 @@ export function Map(props: MapEngineProps) {
           {/* Kritický stav baterie */}
           {isLowBattery && (
             <div
-              className="w-full bg-gradient-to-r from-red-700 via-rose-600 to-red-800 text-white px-5 py-3.5 rounded-2xl shadow-[0_0_35px_rgba(220,38,38,0.7)] border-2 border-red-300 backdrop-blur-md flex items-center gap-3 animate-pulse pointer-events-auto"
+              className="w-full bg-gradient-to-r from-red-700 via-rose-600 to-red-800 text-white px-5 py-3.5 rounded-2xl shadow-[0_0_35px_rgba(220,38,38,0.7)] border-2 border-red-300 flex items-center gap-3 animate-pulse pointer-events-auto"
               role="alert"
             >
               <span className="text-3xl flex-shrink-0">🪫</span>
@@ -1687,7 +1570,7 @@ export function Map(props: MapEngineProps) {
           {/* Odchýlení z trasy */}
           {isDeviated && (
             <div
-              className="w-full bg-rose-600/95 text-white px-5 py-3.5 rounded-2xl shadow-2xl border-2 border-rose-300 backdrop-blur-md flex items-center gap-3 animate-bounce pointer-events-auto"
+              className="w-full bg-rose-600/95 text-white px-5 py-3.5 rounded-2xl shadow-2xl border-2 border-rose-300 flex items-center gap-3 animate-bounce pointer-events-auto"
               role="alert"
             >
               <span className="text-3xl animate-pulse flex-shrink-0">🚨</span>
@@ -1710,7 +1593,7 @@ export function Map(props: MapEngineProps) {
           {/* Ztráta signálu (Heartbeat watchdog > 60s) */}
           {isHeartbeatLost && !isDeviated && !isLowBattery && (
             <div
-              className="w-full bg-gradient-to-r from-amber-950 via-slate-900 to-rose-950 text-white px-5 py-3.5 rounded-2xl shadow-[0_0_25px_rgba(245,158,11,0.5)] border-2 border-amber-500 backdrop-blur-md flex items-center gap-3 animate-pulse pointer-events-auto"
+              className="w-full bg-gradient-to-r from-amber-950 via-slate-900 to-rose-950 text-white px-5 py-3.5 rounded-2xl shadow-[0_0_25px_rgba(245,158,11,0.5)] border-2 border-amber-500 flex items-center gap-3 animate-pulse pointer-events-auto"
               role="alert"
             >
               <span className="text-3xl flex-shrink-0">⚠️</span>
@@ -1729,7 +1612,7 @@ export function Map(props: MapEngineProps) {
 
       {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování */}
       {isParentMode && (
-        <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
+        <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2 bg-slate-900/95 border border-slate-700/90 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
           {(() => {
             const isPlanningIdle = !isHeartbeatLost && !childData && (gpsTimedOut || Boolean(props.userLocation));
             return (
@@ -1801,7 +1684,7 @@ export function Map(props: MapEngineProps) {
       )}
     </div>
   );
-}
+});
 
 export const MapEngine = Map;
 export default Map;

@@ -43,7 +43,7 @@ export function SafePassModal({ childCode, onClose, childName }: SafePassModalPr
   };
 
   return (
-    <div className="fixed inset-0 z-[10000] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
+    <div className="fixed inset-0 z-[10000] bg-slate-950/92 flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
       {/* Vlastní kartička pro tisk (aktivní při window.print()) */}
       <div className="hidden print:block fixed inset-0 bg-white text-black p-8">
         <div className="max-w-sm mx-auto border-4 border-slate-900 rounded-3xl p-6 text-center shadow-none">

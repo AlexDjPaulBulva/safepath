@@ -190,15 +190,35 @@ export function resetRouteRenderCache(map?: maplibregl.Map | null): void {
 export function ensureRouteVisibilityAndIcons(map?: maplibregl.Map | null): void {
   if (!map || !map.getStyle()) return;
   try {
-    ensurePedestrianDotImage(map);
-    ensureRouteLayerOrder(map);
+    let repaired = false;
+    if (!map.hasImage(PEDESTRIAN_DOT_IMAGE_ID)) {
+      ensurePedestrianDotImage(map);
+      repaired = true;
+    }
+
+    const layers = map.getStyle()?.layers || [];
+    const glowIdx = layers.findIndex((l) => l.id === 'safe-route-glow');
+    const coreIdx = layers.findIndex((l) => l.id === 'safe-route-core');
+    const endpointsIdx = layers.findIndex((l) => l.id === 'safe-route-endpoints');
+    if (
+      (glowIdx !== -1 && coreIdx !== -1 && coreIdx < glowIdx) ||
+      (endpointsIdx !== -1 && (endpointsIdx < glowIdx || endpointsIdx < coreIdx))
+    ) {
+      ensureRouteLayerOrder(map);
+      repaired = true;
+    }
+
     if (map.getLayer('safe-route-core') && map.getLayoutProperty('safe-route-core', 'visibility') !== 'visible') {
       map.setLayoutProperty('safe-route-core', 'visibility', 'visible');
+      repaired = true;
     }
     if (map.getLayer('safe-route-endpoints') && map.getLayoutProperty('safe-route-endpoints', 'visibility') !== 'visible') {
       map.setLayoutProperty('safe-route-endpoints', 'visibility', 'visible');
+      repaired = true;
     }
-    map.triggerRepaint();
+    if (repaired) {
+      map.triggerRepaint();
+    }
   } catch {
     // Ignorovat při přechodném stavu mapy
   }
@@ -262,14 +282,14 @@ export function startRouteBreathing(map: maplibregl.Map) {
   breathingStartTime = performance.now();
 
   const step = () => {
-    if (!activeBreathingMap || activeBreathingMap !== map) {
+    if (!activeBreathingMap || activeBreathingMap !== map || !(map as any)._container) {
       stopRouteBreathing(map);
       return;
     }
 
     const coreLayer = map.getLayer('safe-route-core');
     if (!map.getStyle() || !map.getLayer('safe-route-glow') || !coreLayer) {
-      breathingAnimationId = requestAnimationFrame(step);
+      stopRouteBreathing(map);
       return;
     }
 

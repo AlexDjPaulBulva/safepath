@@ -9,7 +9,7 @@ export function PrivacyModal({ isOpen, onClose }: PrivacyModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[10000] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn font-sans">
+    <div className="fixed inset-0 z-[10000] bg-slate-950/92 flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-fadeIn font-sans">
       <div className="w-full max-w-[calc(100vw-1.5rem)] sm:max-w-lg bg-slate-900 border border-slate-700/80 rounded-3xl p-4 sm:p-6 sm:p-7 shadow-2xl relative text-white my-auto">
         {/* Zavírací křížek */}
         <button

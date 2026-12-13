@@ -112,7 +112,7 @@ export function SafePassCrisisPortal({ childCode, onContinueToApp }: SafePassCri
       {/* Hlavní obsah */}
       <main className="max-w-xl mx-auto w-full my-auto py-4 sm:py-8">
         {!isSuccess ? (
-          <div className="bg-slate-900 border-2 border-emerald-500/60 rounded-3xl p-4 sm:p-6 md:p-8 shadow-[0_0_50px_rgba(16,185,129,0.15)] relative backdrop-blur-xl">
+          <div className="bg-slate-900 border-2 border-emerald-500/60 rounded-3xl p-4 sm:p-6 md:p-8 shadow-[0_0_50px_rgba(16,185,129,0.15)] relative">
             <div className="text-center mb-6">
               <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-3xl mb-4 shadow-inner">
                 🤝
@@ -230,7 +230,7 @@ export function SafePassCrisisPortal({ childCode, onContinueToApp }: SafePassCri
           </div>
         ) : (
           /* Obrazovka potvrzení pro nálezce / personál */
-          <div className="bg-slate-900 border-2 border-emerald-400 rounded-3xl p-6 sm:p-8 shadow-[0_0_60px_rgba(16,185,129,0.3)] text-center relative backdrop-blur-xl animate-fadeIn">
+          <div className="bg-slate-900 border-2 border-emerald-400 rounded-3xl p-6 sm:p-8 shadow-[0_0_60px_rgba(16,185,129,0.3)] text-center relative animate-fadeIn">
             <div className="w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-4xl mx-auto mb-4 text-emerald-400 shadow-lg shadow-emerald-950">
               ✓
             </div>

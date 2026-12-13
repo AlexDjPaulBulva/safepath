@@ -10,13 +10,19 @@ export function setupMapClickHandler(
   isSettingStartMode?: () => boolean
 ) {
   map.on('click', (e: maplibregl.MapMouseEvent) => {
-    // Pokud uživatel klikl na vrstvu rizikových míst (červené vykřičníky), otevře se popup a neměníme trasu
+    // Pokud uživatel klikl na interaktivní WebGL vrstvy (červené vykřičníky, kamery/přechody/úkryty, živé entity), otevře se popup a neměníme trasu
     try {
-      if (map.getLayer('hazards-incidents-layer')) {
-        const hazardHits = map.queryRenderedFeatures(e.point, {
-          layers: ['hazards-incidents-layer']
+      const interactiveLayers = [
+        'hazards-incidents-layer',
+        'route-corridor-points-layer',
+        'live-entities-layer'
+      ].filter((id) => Boolean(map.getLayer(id)));
+
+      if (interactiveLayers.length > 0) {
+        const layerHits = map.queryRenderedFeatures(e.point, {
+          layers: interactiveLayers
         });
-        if (hazardHits && hazardHits.length > 0) {
+        if (layerHits && layerHits.length > 0) {
           return;
         }
       }

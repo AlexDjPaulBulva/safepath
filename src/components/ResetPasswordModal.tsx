@@ -92,7 +92,7 @@ export function ResetPasswordModal({
         <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-cyan-500/10 blur-[100px] rounded-full"></div>
       </div>
 
-      <div className="z-10 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-md bg-slate-800/90 backdrop-blur-md rounded-3xl border border-slate-700 p-4 sm:p-6 md:p-8 shadow-2xl relative my-auto animate-fadeIn">
+      <div className="z-10 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-md bg-slate-800 rounded-3xl border border-slate-700 p-4 sm:p-6 md:p-8 shadow-2xl relative my-auto animate-fadeIn">
         {/* Záhlaví s logem SafePath */}
         <div className="text-center mb-5 sm:mb-6">
           <div className="inline-flex items-center space-x-2 sm:space-x-3 mb-1.5 sm:mb-2">

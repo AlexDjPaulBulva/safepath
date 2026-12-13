@@ -112,7 +112,7 @@ export function SafeHavenButton({
         }`}
         title="Vyhledat nejbližší nepřetržitý bezpečný úkryt (lékárna, policie, metro, čerpací stanice)"
       >
-        <div className="relative flex items-center justify-center w-7 h-7 bg-white/20 rounded-xl text-lg backdrop-blur-sm">
+        <div className="relative flex items-center justify-center w-7 h-7 bg-white/25 rounded-xl text-lg">
           {activeHaven ? '✕' : '🛡️'}
           {!activeHaven && (
             <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-amber-400 rounded-full animate-ping"></span>
@@ -145,7 +145,7 @@ export function SafeHavenBanner({
       initial={{ opacity: 0, y: -20 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -20 }}
-      className="bg-gradient-to-r from-red-950/95 via-slate-900/95 to-rose-950/95 border-2 border-red-500 rounded-2xl p-3 sm:p-4 shadow-[0_0_40px_rgba(239,68,68,0.5)] backdrop-blur-md max-w-[calc(100vw-1.5rem)] sm:max-w-lg w-full flex items-center justify-between gap-3"
+      className="bg-gradient-to-r from-red-950 via-slate-900 to-rose-950 border-2 border-red-500 rounded-2xl p-3 sm:p-4 shadow-[0_0_40px_rgba(239,68,68,0.5)] max-w-[calc(100vw-1.5rem)] sm:max-w-lg w-full flex items-center justify-between gap-3"
     >
       <div className="flex items-center gap-3 min-w-0">
         <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-red-600/30 border border-red-500 flex items-center justify-center text-xl sm:text-2xl shadow-inner shrink-0">
