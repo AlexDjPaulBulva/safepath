@@ -137,7 +137,6 @@ const ROUTE_FETCH_TIMEOUT_MS = 3500; // Zvýšeno na 3.5s pro spolehlivou odezvu
 const WAYPOINT_FETCH_TIMEOUT_MS = 1500; // 1.5s pro rychlé ověření mezilehlých bodů bez zbytečného prodlení
 const MAX_DETOUR_RATIO = 1.30; // Omezení zacházky: max 30 % oproti nejkratší trase (poskytuje prostor pro bezpečné obcházky přes světla)
 const STANDARD_WALK_SPEED_KMH = 4.5;
-const FAST_WALK_SPEED_KMH = 5.2;
 
 function getWalkingDurationMinutes(distanceMeters: number, speedKmh: number): number {
   const speedMetersPerMinute = (speedKmh * 1000) / 60;
@@ -1163,9 +1162,7 @@ function candidateToRouteResult(
   tags: string[],
   infoPoints?: RouteInfoPoint[]
 ): RouteResult {
-  const duration = id === 'routeC'
-    ? getWalkingDurationMinutes(candidate.distanceMeters, FAST_WALK_SPEED_KMH)
-    : candidate.durationMinutes;
+  const duration = candidate.durationMinutes;
 
   return {
     id,
@@ -1718,10 +1715,7 @@ function buildFastestOnlyRouteResult(
     distanceMeters = Math.round(sum);
   }
 
-  const rawDurationSec = Number(rawFastest?.duration) || 0;
-  const durationMinutes = rawDurationSec > 0
-    ? Math.max(1, Math.ceil(rawDurationSec / 60))
-    : getWalkingDurationMinutes(distanceMeters, FAST_WALK_SPEED_KMH);
+  const durationMinutes = getWalkingDurationMinutes(distanceMeters, STANDARD_WALK_SPEED_KMH);
 
   const rawSteps = rawFastest?.legs?.flatMap((leg: any) => leg.steps || []) || [];
   const segments: RouteSegment[] = rawSteps.length > 0

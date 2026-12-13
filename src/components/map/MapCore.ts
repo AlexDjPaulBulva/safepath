@@ -685,7 +685,7 @@ function ensureHazardExclamationIcon(map: maplibregl.Map): void {
   if (!map || map.hasImage('hazard-exclamation-icon')) return;
 
   try {
-    const size = 40;
+    const size = 48;
     const cx = size / 2;
     const cy = size / 2;
     const canvas = document.createElement('canvas');
@@ -694,27 +694,27 @@ function ensureHazardExclamationIcon(map: maplibregl.Map): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Stín pro zřetelnost nad světlým i šedým podkladem
+    // Jemný tmavý stín pro oddělení od podkladu i ikon MHD
     ctx.beginPath();
-    ctx.arc(cx, cy + 1.5, 16.5, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.arc(cx, cy + 1.5, 21.4, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
     ctx.fill();
 
-    // Bílý obrys
+    // Výrazný tenký bílý lem pro kontrast mezi ikonami MHD a silnicemi
     ctx.beginPath();
-    ctx.arc(cx, cy, 15.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 20.0, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
 
     // Sytě červená výplň
     ctx.beginPath();
-    ctx.arc(cx, cy, 12.8, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 16.8, 0, Math.PI * 2);
     ctx.fillStyle = '#dc2626';
     ctx.fill();
 
-    // Tmavší červený vnitřní lem
+    // Tmavší červený vnitřní lem pro ostrost
     ctx.beginPath();
-    ctx.arc(cx, cy, 12.8, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 16.8, 0, Math.PI * 2);
     ctx.lineWidth = 1.2;
     ctx.strokeStyle = '#991b1b';
     ctx.stroke();
@@ -722,11 +722,11 @@ function ensureHazardExclamationIcon(map: maplibregl.Map): void {
     // Výrazný bílý vykřičník "!"
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.roundRect(cx - 2.1, cy - 8.2, 4.2, 10.6, 2);
+    ctx.roundRect(cx - 2.6, cy - 10.6, 5.2, 13.4, 2.5);
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(cx, cy + 5.8, 2.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy + 7.2, 2.7, 0, Math.PI * 2);
     ctx.fill();
 
     const imageData = ctx.getImageData(0, 0, size, size);
@@ -785,15 +785,18 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
         minzoom: 11,
         layout: {
           'icon-image': 'hazard-exclamation-icon',
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.56, 13.5, 0.72, 16, 0.90, 18, 1.0],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.70, 13.5, 0.86, 16, 1.02, 18, 1.14],
           'icon-allow-overlap': true,
-          'icon-ignore-placement': false,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': 100,
           'icon-padding': 2,
           'visibility': visible ? 'visible' : 'none'
         }
       });
     } else {
       map.setLayoutProperty('hazards-incidents-layer', 'visibility', visible ? 'visible' : 'none');
+      map.setLayoutProperty('hazards-incidents-layer', 'icon-size', ['interpolate', ['linear'], ['zoom'], 11, 0.70, 13.5, 0.86, 16, 1.02, 18, 1.14]);
+      map.setLayoutProperty('hazards-incidents-layer', 'icon-ignore-placement', true);
     }
   } catch (err) {
     console.warn('MapCore: Chyba při aktualizaci vrstvy rizikových míst:', err);

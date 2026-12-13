@@ -153,6 +153,19 @@ function RouteCard({
 
   const durationMinutes = route.duration;
   const distanceText = `${route.distance.toFixed(2)} km`;
+  const lightingPct = Math.max(0, Math.min(100, Math.round(route.metrics?.lightingCoveragePercent ?? 98)));
+  const lightingLabel =
+    lightingPct >= 75
+      ? 'Osvětlené třídy'
+      : lightingPct >= 40
+        ? 'Částečně osvětleno'
+        : 'Omezené osvětlení';
+  const lightingLabelColor =
+    lightingPct >= 75
+      ? 'text-emerald-400'
+      : lightingPct >= 40
+        ? 'text-amber-400'
+        : 'text-orange-400';
 
   // POUŽÍT SKUTEČNÁ NAMĚŘENÁ DATA Z MAPY (bez umělého fallbacku na 3 nebo 5):
   const camerasCount = activeSafetyStats.camerasCount ?? (route.metrics?.camerasNearbyCount || 0);
@@ -225,11 +238,11 @@ function RouteCard({
           <span className="text-xl shrink-0">💡</span>
           <div className="min-w-0">
             <div className="text-[10.5px] text-slate-300 uppercase font-bold leading-tight">Osvětlení (THMP)</div>
-            <div className="font-bold text-emerald-400 leading-tight">
-              Osvětlené třídy
+            <div className={`font-bold leading-tight ${lightingLabelColor}`}>
+              {lightingLabel}
             </div>
             <div className="text-[11px] text-slate-200/90 font-medium leading-snug">
-              {route.metrics?.lightingCoveragePercent ?? 98} % v kuželu světel
+              {lightingPct} % v kuželu světel
             </div>
           </div>
         </div>

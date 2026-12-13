@@ -85,25 +85,25 @@ function ensurePedestrianDotImage(map: maplibregl.Map): void {
 
     // Jemný tmavý stín pro čitelnost i na světlých chodnících
     ctx.beginPath();
-    ctx.arc(cx, cy + 1, 13.5, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+    ctx.arc(cx, cy + 1, 13.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
     ctx.fill();
 
     // Výrazný bílý obrysový lem (kroužek)
     ctx.beginPath();
-    ctx.arc(cx, cy, 12.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 11.8, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
 
     // Vnitřní sytá pěší kulička (SafePath smaragdová)
     ctx.beginPath();
-    ctx.arc(cx, cy, 8.6, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 9.2, 0, Math.PI * 2);
     ctx.fillStyle = '#059669';
     ctx.fill();
 
     // Jemný vnitřní okraj pro ostrost na Retina/HiDPI displejích
     ctx.beginPath();
-    ctx.arc(cx, cy, 8.6, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 9.2, 0, Math.PI * 2);
     ctx.lineWidth = 1;
     ctx.strokeStyle = '#047857';
     ctx.stroke();
@@ -119,6 +119,26 @@ function ensurePedestrianDotImage(map: maplibregl.Map): void {
 const DEFAULT_GLOW_OPACITY = 0.85;
 const DEFAULT_GLOW_BLUR = 1.0;
 const DEFAULT_CORE_OPACITY = 1.0;
+const PEDESTRIAN_DOT_SPACING_EXPR: maplibregl.ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  10, 7.2,
+  12, 8.2,
+  14, 9.2,
+  16, 10.2,
+  18, 11.5
+];
+const PEDESTRIAN_DOT_SIZE_EXPR: maplibregl.ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  10, 0.62,
+  12, 0.72,
+  14, 0.80,
+  16, 0.86,
+  18, 0.94
+];
 
 // Správa animační smyčky dýchání (pulse) pouze pro výpočty trasy trvající skutečně > 1000 ms
 let breathingAnimationId: number | null = null;
@@ -373,7 +393,7 @@ export function renderRoute(
           'line-color': '#ffffff',
           'line-opacity': glowOpacity,
           'line-blur': DEFAULT_GLOW_BLUR,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7.5, 12, 9, 14, 10.5, 16, 12, 18, 13.5]
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 8.5, 12, 10, 14, 11.5, 16, 13, 18, 14.5]
         }
       });
     } else {
@@ -396,9 +416,9 @@ export function renderRoute(
         source: 'safe-route-source',
         layout: {
           'symbol-placement': 'line',
-          'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 10, 5, 12, 7, 14, 10, 16, 12, 18, 14],
+          'symbol-spacing': PEDESTRIAN_DOT_SPACING_EXPR,
           'icon-image': PEDESTRIAN_DOT_IMAGE_ID,
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.56, 12, 0.62, 14, 0.68, 16, 0.78, 18, 0.90],
+          'icon-size': PEDESTRIAN_DOT_SIZE_EXPR,
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'icon-rotation-alignment': 'viewport',
@@ -411,6 +431,8 @@ export function renderRoute(
       });
     } else {
       map.setLayoutProperty('safe-route-core', 'visibility', 'visible');
+      map.setLayoutProperty('safe-route-core', 'symbol-spacing', PEDESTRIAN_DOT_SPACING_EXPR);
+      map.setLayoutProperty('safe-route-core', 'icon-size', PEDESTRIAN_DOT_SIZE_EXPR);
       map.setPaintProperty('safe-route-core', 'icon-opacity', coreOpacity);
     }
 
@@ -422,7 +444,7 @@ export function renderRoute(
         source: 'safe-route-endpoints-source',
         layout: {
           'icon-image': PEDESTRIAN_DOT_IMAGE_ID,
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.56, 12, 0.62, 14, 0.68, 16, 0.78, 18, 0.90],
+          'icon-size': PEDESTRIAN_DOT_SIZE_EXPR,
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'icon-rotation-alignment': 'viewport',
@@ -435,6 +457,7 @@ export function renderRoute(
       });
     } else {
       map.setLayoutProperty('safe-route-endpoints', 'visibility', 'visible');
+      map.setLayoutProperty('safe-route-endpoints', 'icon-size', PEDESTRIAN_DOT_SIZE_EXPR);
       map.setPaintProperty('safe-route-endpoints', 'icon-opacity', coreOpacity);
     }
 
