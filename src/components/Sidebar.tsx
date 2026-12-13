@@ -754,31 +754,53 @@ export function Sidebar({
                   )}
                 </div>
 
-                {/* 2. Čisté srovnání s nejrychlejší trasou (skryto, pokud je aktivní režim čistě nejrychlejší trasy) */}
-                {!PAUSE_SAFE_ROUTING_FASTEST_ONLY && fastestRoute && (
-                  <div className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/70 flex items-center justify-between transition-all hover:bg-slate-800/70">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-base">⚡</span>
-                      <div>
-                        <div className="text-xs font-bold text-slate-200">
-                          Porovnat s nejrychlejší trasou
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-medium">
-                          {fastestRoute.duration} min • {fastestRoute.distance.toFixed(2)} km (běžná navigace)
+                {/* 2. Čisté srovnání s nejrychlejší trasou nebo štítek při shodném čase i vzdálenosti */}
+                {!PAUSE_SAFE_ROUTING_FASTEST_ONLY && fastestRoute && (() => {
+                  const isSafeAlsoFastest = Boolean(
+                    routeA &&
+                    routeA.duration === fastestRoute.duration &&
+                    routeA.distance.toFixed(2) === fastestRoute.distance.toFixed(2)
+                  );
+                  if (isSafeAlsoFastest) {
+                    return (
+                      <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/40 flex items-center gap-2.5">
+                        <span className="text-base shrink-0">⚡</span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-emerald-300 leading-snug">
+                            Tato bezpečná trasa je zároveň nejrychlejší
+                          </div>
+                          <div className="text-[11px] text-slate-300/90 font-medium">
+                            {fastestRoute.duration} min • {fastestRoute.distance.toFixed(2)} km (bez časové ztráty)
+                          </div>
                         </div>
                       </div>
+                    );
+                  }
+                  return (
+                    <div className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/70 flex items-center justify-between transition-all hover:bg-slate-800/70">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-base">⚡</span>
+                        <div>
+                          <div className="text-xs font-bold text-slate-200">
+                            Porovnat s nejrychlejší trasou
+                          </div>
+                          <div className="text-[11px] text-slate-400 font-medium">
+                            {fastestRoute.duration} min • {fastestRoute.distance.toFixed(2)} km (běžná navigace)
+                          </div>
+                        </div>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer select-none">
+                        <input 
+                          type="checkbox" 
+                          checked={!!showFastestRoute} 
+                          onChange={onToggleFastestRoute}
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-slate-500"></div>
+                      </label>
                     </div>
-                    <label className="relative inline-flex items-center cursor-pointer select-none">
-                      <input 
-                        type="checkbox" 
-                        checked={!!showFastestRoute} 
-                        onChange={onToggleFastestRoute}
-                        className="sr-only peer"
-                      />
-                      <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-slate-500"></div>
-                    </label>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Výhody a prevence */}
                 <RouteSafetyBenefits />

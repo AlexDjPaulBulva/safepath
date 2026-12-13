@@ -37,6 +37,19 @@ const modeLayerConfig: Record<string, { cameras: boolean; lights: boolean; haven
   child: { cameras: true, lights: true, havens: true, incidents: true, zones: false, localDataOnly: true },
 };
 
+/**
+ * Ověří, zda má doporučená bezpečná trasa stejný čas chůze i vzdálenost jako nejrychlejší trasa.
+ */
+function isSafeRouteIdenticalToFastest(routeA: RouteResult | null, fastestRoute: RouteResult | null): boolean {
+  return Boolean(
+    !PAUSE_SAFE_ROUTING_FASTEST_ONLY &&
+    routeA &&
+    fastestRoute &&
+    routeA.duration === fastestRoute.duration &&
+    routeA.distance.toFixed(2) === fastestRoute.distance.toFixed(2)
+  );
+}
+
 export function ParentDashboard({ 
   isPublic = false, 
   onLoginClick, 
@@ -456,6 +469,9 @@ export function ParentDashboard({
       setRouteB(null);
       setRouteC(null);
       setFastestRoute(fR || null);
+      if (isSafeRouteIdenticalToFastest(rA || null, fR || null)) {
+        setShowFastestRoute(false);
+      }
       setSelectedRoute('A');
       setArgumentsText(generateParentArguments({ safeRoute: rA.metrics }, isChildMode));
       setIsRoutingLoading(false);
@@ -531,6 +547,9 @@ export function ParentDashboard({
         setRouteB(null);
         setRouteC(null);
         setFastestRoute(fR || null);
+        if (isSafeRouteIdenticalToFastest(rA || null, fR || null)) {
+          setShowFastestRoute(false);
+        }
         setSelectedRoute('A');
         setArgumentsText(generateParentArguments({ safeRoute: rA.metrics }, isChildMode));
       } catch (err: any) {
@@ -1028,9 +1047,15 @@ export function ParentDashboard({
           routeB={routeB}
           routeC={routeC}
           fastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute}
-          showFastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? false : showFastestRoute}
+          showFastestRoute={
+            PAUSE_SAFE_ROUTING_FASTEST_ONLY || isSafeRouteIdenticalToFastest(routeA, fastestRoute)
+              ? false
+              : showFastestRoute
+          }
           onToggleFastestRoute={() => {
-            if (PAUSE_SAFE_ROUTING_FASTEST_ONLY) return;
+            if (PAUSE_SAFE_ROUTING_FASTEST_ONLY || isSafeRouteIdenticalToFastest(routeA, fastestRoute)) {
+              return;
+            }
             setShowFastestRoute(prev => !prev);
           }}
           argumentsText={argumentsText}
@@ -1201,7 +1226,11 @@ export function ParentDashboard({
             routeB={routeB}
             routeC={routeC}
             fastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? null : fastestRoute}
-            showFastestRoute={PAUSE_SAFE_ROUTING_FASTEST_ONLY ? false : showFastestRoute}
+            showFastestRoute={
+              PAUSE_SAFE_ROUTING_FASTEST_ONLY || isSafeRouteIdenticalToFastest(routeA, fastestRoute)
+                ? false
+                : showFastestRoute
+            }
             selectedRoute={selectedRoute}
             startPoint={startPoint}
             endPoint={endPoint}

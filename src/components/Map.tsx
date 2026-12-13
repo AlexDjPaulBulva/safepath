@@ -17,7 +17,17 @@ import { useCompassHeading } from '../hooks/useCompassHeading';
 import { AudioNavToggle } from './AudioNavToggle';
 import { SafePassModal } from './SafePassModal';
 import { MapErrorBoundary, MapErrorFallback } from './MapErrorBoundary';
-import { renderRoute, normalizeRouteCoords, startRouteBreathing, stopRouteBreathing, scheduleRouteBreathing } from './map/RouteLayer';
+import {
+  renderRoute,
+  normalizeRouteCoords,
+  startRouteBreathing,
+  stopRouteBreathing,
+  scheduleRouteBreathing,
+  PEDESTRIAN_DOT_IMAGE_ID,
+  ensurePedestrianDotImage,
+  ensureRouteVisibilityAndIcons,
+  resetRouteRenderCache
+} from './map/RouteLayer';
 import { setupMapClickHandler } from './map/ClickHandler';
 import {
   PRAGUE_CENTER_LNG_LAT,
@@ -29,6 +39,7 @@ import {
   getAllPragueHazards,
   updateHazardsOverlayLayer,
   buildHazardPopupHtml,
+  restoreMissingMapCoreImage,
   MAP_BACKGROUND_COLOR
 } from './map/MapCore';
 import { getSafetyDataFusion } from '../lib/safetyDataFusion';
@@ -590,6 +601,7 @@ export function Map(props: MapEngineProps) {
 
     map.on('load', () => {
       map.resize();
+      resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
       updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
@@ -605,6 +617,7 @@ export function Map(props: MapEngineProps) {
     });
 
     map.on('style.load', () => {
+      resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
       updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
@@ -623,6 +636,24 @@ export function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
     });
 
+    // Zotavení vlastních canvas ikon (pěší tečky, zebry, červené vykřičníky), pokud je MapLibre vyžádá po reloadu stylu/atlasu
+    map.on('styleimagemissing', (e: any) => {
+      const missingId = e?.id;
+      if (!missingId) return;
+      if (missingId === PEDESTRIAN_DOT_IMAGE_ID) {
+        ensurePedestrianDotImage(map);
+        map.triggerRepaint();
+      } else {
+        restoreMissingMapCoreImage(map, missingId);
+      }
+    });
+
+    map.on('moveend', () => {
+      if (validCoordsRef.current && validCoordsRef.current.length >= 2) {
+        ensureRouteVisibilityAndIcons(map);
+      }
+    });
+
     // Bezpečné ošetření chyb dlaždic / vektorového stylu s automatickým fallbackem
     map.on('error', (e: any) => {
       if (e?.error?.message?.includes('abort') || e?.status === 404) return;
@@ -639,6 +670,7 @@ export function Map(props: MapEngineProps) {
     const canvas = map.getCanvas();
     const handleContextRestored = () => {
       console.warn('SafePath: WebGL context obnoven, obnovuji styl a vrstvy...');
+      resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
         ? validCoordsRef.current
@@ -853,9 +885,6 @@ export function Map(props: MapEngineProps) {
 
     const coordsToRender = (validCoords && validCoords.length >= 2) ? validCoords : [];
     renderRoute(map, coordsToRender, isRoutePending);
-    if (isMapLoaded) {
-      updateCrossingsOverlayData(map);
-    }
   }, [validCoords, isRoutePending, isMapLoaded]);
 
   // Chytré automatické přizpůsobení pohledu na každou novou trasu (~60–75 % viditelné plochy mapy)
@@ -875,8 +904,8 @@ export function Map(props: MapEngineProps) {
     // Kontejner mapy je na desktopu již vpravo od levého panelu (flex-1), proto nepoužíváme dvojitý levý offset
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
     const fitPadding = isDesktop
-      ? { top: 100, bottom: 110, left: 80, right: 80 }
-      : { top: 90, bottom: 190, left: 60, right: 60 };
+      ? { top: 110, bottom: 140, left: 85, right: 120 }
+      : { top: 95, bottom: 205, left: 60, right: 75 };
 
     // Sestavení ohraničujícího obdélníku zahrnujícího celou trasu i markery • START a • CÍL
     const bounds = new maplibregl.LngLatBounds();

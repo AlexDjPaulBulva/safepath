@@ -873,6 +873,18 @@ export function buildHazardPopupHtml(
 }
 
 /**
+ * Obnoví chybějící canvas sprite ikony registrované MapCore při události `styleimagemissing`.
+ */
+export function restoreMissingMapCoreImage(map: maplibregl.Map, imageId: string): void {
+  if (!map || !imageId) return;
+  if (imageId === 'zebra-crossing-icon') {
+    ensureZebraCrossingIcon(map);
+  } else if (imageId === 'hazard-exclamation-icon') {
+    ensureHazardExclamationIcon(map);
+  }
+}
+
+/**
  * Zaručí, že mapa má vždy načtený a zachovaný podkladový styl, background vrstvu
  * a podle typu stylu buď vektorové vrstvy silnic/chodníků/přechodů, nebo rastrové dlaždice.
  */
