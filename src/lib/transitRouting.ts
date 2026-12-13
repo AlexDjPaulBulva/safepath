@@ -257,7 +257,48 @@ function anchorWalkSegmentToStop(
 }
 
 /**
+ * Spočítá nejmenší vzdálenost bodu [ptLat, ptLng] k úseku trasy MHD po opuštění nástupní zastávky
+ * (t >= 0.08 na prvním segmentu nebo libovolný navazující segment) v metrech.
+ */
+function distancePointPastBoardingToCorridorMeters(
+  ptLat: number,
+  ptLng: number,
+  poly: [number, number][],
+  fromEndInstead: boolean = false
+): number {
+  if (poly.length < 2) return Infinity;
+  const ordered = fromEndInstead ? [...poly].reverse() : poly;
+  const cosLat = Math.cos((ptLat * Math.PI) / 180);
+  const px = ptLng * 111320 * cosLat;
+  const py = ptLat * 111320;
+  let minD = Infinity;
+
+  for (let i = 1; i < ordered.length; i++) {
+    const ax = ordered[i - 1][1] * 111320 * cosLat;
+    const ay = ordered[i - 1][0] * 111320;
+    const bx = ordered[i][1] * 111320 * cosLat;
+    const by = ordered[i][0] * 111320;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 0) continue;
+
+    const rawT = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    // Na prvním segmentu bereme v úvahu až směr jízdy za zastávkou (t >= 0.08)
+    const minT = i === 1 ? 0.08 : 0;
+    if (i === 1 && rawT < minT) continue;
+    const clampedT = Math.max(minT, Math.min(1, rawT));
+    const projX = ax + clampedT * dx;
+    const projY = ay + clampedT * dy;
+    const d = Math.hypot(px - projX, py - projY);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+/**
  * Vybere nejlepší dvojici nástupní a výstupní zastávky v Praze s preferencí
+ * směru k cíli (penalizace vracení se proti cíli a míjení výchozího bodu),
  * přímé linky, krátké docházky a kamerového zabezpečení zastávek.
  */
 function selectBestTransitStopPair(
@@ -280,35 +321,86 @@ function selectBestTransitStopPair(
     }))
     .sort((a, b) => a.dist - b.dist);
 
-  const startCandidates = withStartDist.filter((x) => x.dist <= 1600).slice(0, 6);
-  const endCandidates = withEndDist.filter((x) => x.dist <= 1600).slice(0, 6);
+  const startCandidates = withStartDist.filter((x) => x.dist <= 1600).slice(0, 10);
+  const endCandidates = withEndDist.filter((x) => x.dist <= 1600).slice(0, 10);
 
-  const sPool = startCandidates.length > 0 ? startCandidates : withStartDist.slice(0, 3);
-  const ePool = endCandidates.length > 0 ? endCandidates : withEndDist.slice(0, 3);
+  const sPool = startCandidates.length > 0 ? startCandidates : withStartDist.slice(0, 4);
+  const ePool = endCandidates.length > 0 ? endCandidates : withEndDist.slice(0, 4);
 
   const directDist = getDistance(startLat, startLng, endLat, endLng);
+  if (directDist <= 0) return null;
+
+  const midLatRad = (((startLat + endLat) / 2) * Math.PI) / 180;
+  const cosLat = Math.cos(midLatRad);
+  const forwardVecX = (endLng - startLng) * 111320 * cosLat;
+  const forwardVecY = (endLat - startLat) * 111320;
+  const forwardLen = Math.hypot(forwardVecX, forwardVecY) || directDist;
+  const ux = forwardVecX / forwardLen;
+  const uy = forwardVecY / forwardLen;
+  const walkMetersPerMin = (WALK_SPEED_KMH * 1000) / 60;
+
   let bestScore = Infinity;
   let bestPair: { boardStop: PragueTransitStop; alightStop: PragueTransitStop; sharedLines: string[] } | null = null;
 
   for (const sItem of sPool) {
+    // Projekce pohybu START -> nástupní zastávka ve směru k cíli (záporná hodnota = chůze zpět proti cíli)
+    const sbX = (sItem.stop.lng - startLng) * 111320 * cosLat;
+    const sbY = (sItem.stop.lat - startLat) * 111320;
+    const boardProjMeters = sbX * ux + sbY * uy;
+
     for (const eItem of ePool) {
       if (sItem.stop.id === eItem.stop.id) continue;
 
-      const rideDist = getDistance(sItem.stop.lat, sItem.stop.lng, eItem.stop.lat, eItem.stop.lng);
-      if (rideDist < 280) continue;
+      const rideDistDirect = getDistance(sItem.stop.lat, sItem.stop.lng, eItem.stop.lat, eItem.stop.lng);
+      if (rideDistDirect < 280) continue;
       if (sItem.dist + eItem.dist >= directDist * 1.15) continue;
 
       const sharedLines = sItem.stop.lines.filter((line) => eItem.stop.lines.includes(line));
       const hasDirectMetro = sharedLines.some((l) => l === 'A' || l === 'B' || l === 'C');
       const hasDirectLine = sharedLines.length > 0;
 
-      const walkMin = (sItem.dist + eItem.dist) / ((WALK_SPEED_KMH * 1000) / 60);
+      const corridorCoords = buildTransitCorridorGeometry(sItem.stop, eItem.stop, sharedLines);
+      let corridorRideDist = 0;
+      for (let i = 1; i < corridorCoords.length; i++) {
+        corridorRideDist += getDistance(
+          corridorCoords[i - 1][0],
+          corridorCoords[i - 1][1],
+          corridorCoords[i][0],
+          corridorCoords[i][1]
+        );
+      }
+      corridorRideDist = Math.max(corridorRideDist, rideDistDirect);
+
+      const walkMin = (sItem.dist + eItem.dist) / walkMetersPerMin;
       const rideSpeed = hasDirectMetro ? METRO_SPEED_KMH : SURFACE_TRANSIT_SPEED_KMH;
-      const rideMin = rideDist / ((rideSpeed * 1000) / 60);
-      const waitAndTransferPenalty = hasDirectLine ? (hasDirectMetro ? 3 : 4) : 11;
+      const rideMin = corridorRideDist / ((rideSpeed * 1000) / 60);
+      const waitAndTransferPenalty = hasDirectLine ? (hasDirectMetro ? 3 : 4) : 32;
       const cameraBonus = Math.min(2.5, (sItem.stop.mksCamerasCount + eItem.stop.mksCamerasCount) * 0.25);
 
-      const score = walkMin * 1.35 + rideMin + waitAndTransferPenalty - cameraBonus;
+      // Penalizace za vracení se proti směru cíle k nástupní zastávce (chůze zpět + jízda zpět kolem START)
+      let directionalPenalty = 0;
+      if (boardProjMeters < -40) {
+        const backtrackMeters = -boardProjMeters;
+        directionalPenalty += (backtrackMeters * 2.0) / walkMetersPerMin;
+        const passByStartDist = distancePointPastBoardingToCorridorMeters(startLat, startLng, corridorCoords, false);
+        if (passByStartDist < sItem.dist * 0.85) {
+          directionalPenalty += 10;
+        }
+      }
+
+      // Symetrická penalizace přestřelení výstupní zastávky až za CÍL
+      const eaX = (eItem.stop.lng - endLng) * 111320 * cosLat;
+      const eaY = (eItem.stop.lat - endLat) * 111320;
+      const alightOvershootMeters = eaX * ux + eaY * uy;
+      if (alightOvershootMeters > 40) {
+        directionalPenalty += (alightOvershootMeters * 1.8) / walkMetersPerMin;
+        const passByEndDist = distancePointPastBoardingToCorridorMeters(endLat, endLng, corridorCoords, true);
+        if (passByEndDist < eItem.dist * 0.85) {
+          directionalPenalty += 8;
+        }
+      }
+
+      const score = walkMin * 1.35 + rideMin + waitAndTransferPenalty + directionalPenalty - cameraBonus;
       if (score < bestScore) {
         bestScore = score;
         bestPair = {
