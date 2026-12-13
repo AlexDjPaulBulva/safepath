@@ -1,5 +1,8 @@
 import * as maplibregl from 'maplibre-gl';
+import * as turf from '@turf/turf';
 import { getGlobalCrossingIndex, PedestrianCrossing } from '../../lib/crossings';
+import incidentsData from '../../data/incidents.json';
+import enrichedSafetyData from '../../data/pragueEnrichedSafety.json';
 
 export const PRAGUE_CENTER_LNG_LAT: [number, number] = [14.4378, 50.0755];
 
@@ -560,6 +563,310 @@ function applyPedestrianRoadAndSidewalkStyling(map: maplibregl.Map): void {
       routeAnchorId
     );
   }
+}
+
+export interface HazardFeatureItem {
+  id: string;
+  lat: number;
+  lng: number;
+  title: string;
+  incidentType: string;
+  summary: string;
+  recommendation: string;
+  severity: number;
+  timeOfDay: string;
+  category: 'incident' | 'cdv' | 'crime_zone';
+}
+
+let cachedHazardsList: HazardFeatureItem[] | null = null;
+
+/**
+ * Sestaví sjednocený seznam rizikových míst Prahy (incidenty PČR, kolizní místa CDV a rizikové zóny).
+ */
+export function getAllPragueHazards(): HazardFeatureItem[] {
+  if (cachedHazardsList) return cachedHazardsList;
+
+  const items: HazardFeatureItem[] = [];
+
+  // 1. Hlášené incidenty z incidents.json (krádeže, loupeže, napadení, vandalismus)
+  const rawIncidents = Array.isArray(incidentsData)
+    ? incidentsData
+    : (incidentsData as any)?.incidents || (incidentsData as any)?.features || [];
+
+  rawIncidents.forEach((inc: any, idx: number) => {
+    const rawLat = inc.lat ?? inc.coordinates?.[0] ?? inc.geometry?.coordinates?.[1];
+    const rawLng = inc.lng ?? inc.coordinates?.[1] ?? inc.geometry?.coordinates?.[0];
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    items.push({
+      id: String(inc.id || `inc_${idx}`),
+      lat: lat > 30 ? lat : lng,
+      lng: lat > 30 ? lng : lat,
+      title: inc.title || inc.location_name || inc.name || 'Rizikové místo',
+      incidentType: inc.incident_type || 'Bezpečnostní incident',
+      summary: inc.summary || inc.description || 'Evidovaný bezpečnostní incident v okolí.',
+      recommendation: inc.recommendation || 'Doporučujeme využít osvětlené hlavní třídy pod dohledem kamer.',
+      severity: Number(inc.severity) || 6,
+      timeOfDay: inc.time_of_day || '',
+      category: 'incident'
+    });
+  });
+
+  // 2. Kolizní místa chodců CDV
+  const cdvList = (enrichedSafetyData as any)?.cdvAccidents || [];
+  cdvList.forEach((acc: any, idx: number) => {
+    const lat = Number(acc.lat);
+    const lng = Number(acc.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    items.push({
+      id: String(acc.id || `cdv_${idx}`),
+      lat,
+      lng,
+      title: acc.locationDescription || 'Kolizní místo dopravy (CDV)',
+      incidentType: 'Kolizní úsek chodců (CDV)',
+      summary: acc.description || 'Opakovaná srážka nebo zvýšené dopravní riziko pro chodce.',
+      recommendation: 'Bezpečná trasa místo obchází po chodnících a světelně řízených přechodech.',
+      severity: acc.severity === 'severe' ? 9 : 7,
+      timeOfDay: 'celodenně',
+      category: 'cdv'
+    });
+  });
+
+  // 3. Kriminální / rizikové zóny (střed zóny)
+  const crimeZones = (enrichedSafetyData as any)?.crimeZones || [];
+  crimeZones.forEach((zone: any, idx: number) => {
+    const coords = Array.isArray(zone.coordinates) ? zone.coordinates : [];
+    if (coords.length === 0) return;
+    let sumLat = 0;
+    let sumLng = 0;
+    let count = 0;
+    for (const pt of coords) {
+      if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+        sumLat += pt[0];
+        sumLng += pt[1];
+        count++;
+      }
+    }
+    if (count === 0) return;
+
+    items.push({
+      id: String(zone.id || `crime_${idx}`),
+      lat: sumLat / count,
+      lng: sumLng / count,
+      title: zone.name || 'Riziková zóna',
+      incidentType: 'Riziková zóna (večerní/noční)',
+      summary: zone.description || 'Oblast se zvýšeným výskytem pouličních incidentů.',
+      recommendation: 'Trasa zónu automaticky penalizuje a vede kolem ní po frekventovaných bulvárech.',
+      severity: zone.riskLevel === 'high' ? 8 : 6,
+      timeOfDay: 'podvečer a noc',
+      category: 'crime_zone'
+    });
+  });
+
+  cachedHazardsList = items;
+  return items;
+}
+
+function escapePopupHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Vygeneruje výrazný červený kruhový odznak s bílým vykřičníkem (`!`) pro vrstvu rizikových míst.
+ */
+function ensureHazardExclamationIcon(map: maplibregl.Map): void {
+  if (!map || map.hasImage('hazard-exclamation-icon')) return;
+
+  try {
+    const size = 40;
+    const cx = size / 2;
+    const cy = size / 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Stín pro zřetelnost nad světlým i šedým podkladem
+    ctx.beginPath();
+    ctx.arc(cx, cy + 1.5, 16.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.fill();
+
+    // Bílý obrys
+    ctx.beginPath();
+    ctx.arc(cx, cy, 15.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    // Sytě červená výplň
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#dc2626';
+    ctx.fill();
+
+    // Tmavší červený vnitřní lem
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12.8, 0, Math.PI * 2);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = '#991b1b';
+    ctx.stroke();
+
+    // Výrazný bílý vykřičník "!"
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(cx - 2.1, cy - 8.2, 4.2, 10.6, 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy + 5.8, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    const imageData = ctx.getImageData(0, 0, size, size);
+    map.addImage('hazard-exclamation-icon', imageData, { pixelRatio: 2 });
+  } catch (err) {
+    console.warn('MapCore: Nelze vytvořit ikonu červeného vykřičníku:', err);
+  }
+}
+
+/**
+ * Vytvoří nebo aktualizuje vrstvu červených vykřičníků (riziková místa a incidenty) na mapě.
+ */
+export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean = true): void {
+  if (!map || !map.getStyle()) return;
+
+  try {
+    ensureHazardExclamationIcon(map);
+
+    const hazards = getAllPragueHazards();
+    const fc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+      type: 'FeatureCollection',
+      features: hazards.map((h) => ({
+        type: 'Feature',
+        properties: {
+          id: h.id,
+          title: h.title,
+          incidentType: h.incidentType,
+          summary: h.summary,
+          recommendation: h.recommendation,
+          severity: h.severity,
+          timeOfDay: h.timeOfDay,
+          category: h.category
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [h.lng, h.lat]
+        }
+      }))
+    };
+
+    const existingSource = map.getSource('hazards-incidents-source') as maplibregl.GeoJSONSource | undefined;
+    if (!existingSource) {
+      map.addSource('hazards-incidents-source', {
+        type: 'geojson',
+        data: fc
+      });
+    } else {
+      existingSource.setData(fc);
+    }
+
+    if (!map.getLayer('hazards-incidents-layer')) {
+      map.addLayer({
+        id: 'hazards-incidents-layer',
+        type: 'symbol',
+        source: 'hazards-incidents-source',
+        minzoom: 11,
+        layout: {
+          'icon-image': 'hazard-exclamation-icon',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.56, 13.5, 0.72, 16, 0.90, 18, 1.0],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': false,
+          'icon-padding': 2,
+          'visibility': visible ? 'visible' : 'none'
+        }
+      });
+    } else {
+      map.setLayoutProperty('hazards-incidents-layer', 'visibility', visible ? 'visible' : 'none');
+    }
+  } catch (err) {
+    console.warn('MapCore: Chyba při aktualizaci vrstvy rizikových míst:', err);
+  }
+}
+
+/**
+ * Sestaví čistý HTML obsah popupu po kliknutí na červený vykřičník (rizikové místo).
+ */
+export function buildHazardPopupHtml(
+  hazard: {
+    title?: string;
+    incidentType?: string;
+    summary?: string;
+    recommendation?: string;
+    timeOfDay?: string;
+    severity?: number;
+    lng?: number;
+    lat?: number;
+  },
+  activeRouteCoords: [number, number][] = []
+): string {
+  const title = escapePopupHtml(hazard.title || 'Rizikové místo');
+  const incidentType = escapePopupHtml(hazard.incidentType || 'Rizikový úsek');
+  const summary = escapePopupHtml(hazard.summary || 'Hlášený incident v databázi bezpečnosti.');
+  const recommendation = escapePopupHtml(
+    hazard.recommendation || 'Doporučujeme držet se osvětlených ulic s kamerovým dohledem.'
+  );
+  const timeBadge = hazard.timeOfDay ? ` • ${escapePopupHtml(hazard.timeOfDay)}` : '';
+
+  let avoidanceInfo =
+    'Bezpečnostní model SafePath toto místo při výpočtu penalizuje a automaticky upřednostňuje osvětlené ulice s kamerami a řízenými přechody.';
+
+  if (
+    activeRouteCoords &&
+    activeRouteCoords.length >= 2 &&
+    Number.isFinite(hazard.lng) &&
+    Number.isFinite(hazard.lat)
+  ) {
+    try {
+      const distMeters = turf.pointToLineDistance(
+        turf.point([hazard.lng!, hazard.lat!]),
+        turf.lineString(activeRouteCoords),
+        { units: 'meters' }
+      );
+      if (distMeters > 45) {
+        avoidanceInfo = `Aktivní bezpečná trasa toto místo cíleně obchází (vede v odstupu cca ${Math.round(distMeters)} m přes sledované a osvětlené úseky).`;
+      } else {
+        avoidanceInfo = `Trasa prochází v blízkosti tohoto místa (${Math.round(distMeters)} m) – dbejte zvýšené opatrnosti a držte se hlavního osvětleného chodníku.`;
+      }
+    } catch {
+      // Použít výchozí vysvětlení
+    }
+  }
+
+  return `
+    <div style="max-width: 260px; font-family: system-ui, -apple-system, sans-serif; padding: 2px;">
+      <div style="display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 9999px; margin-bottom: 5px;">
+        <span>❗</span><span>${incidentType}${timeBadge}</span>
+      </div>
+      <div style="font-size: 12.5px; font-weight: 800; color: #0f172a; line-height: 1.3; margin-bottom: 4px;">
+        ${title}
+      </div>
+      <div style="font-size: 11px; color: #475569; line-height: 1.4; margin-bottom: 6px;">
+        ${summary}
+      </div>
+      <div style="font-size: 10.5px; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 6px 8px; line-height: 1.35;">
+        <b style="display: block; margin-bottom: 2px;">🛡️ Proč se mu trasa vyhýbá:</b>
+        ${avoidanceInfo}
+        <div style="margin-top: 3px; color: #047857;"><i>${recommendation}</i></div>
+      </div>
+    </div>
+  `;
 }
 
 /**

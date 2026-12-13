@@ -48,14 +48,19 @@ export function normalizeRouteCoords(raw: any[]): [number, number][] {
 
   if (cleaned.length < 2) return cleaned;
 
-  // Odstranění bezprostředních identických bodů pro čisté zobrazení bez zlomů a smyček
+  // Odstranění bezprostředních identických vnitřních bodů při zachování přesných koncových bodů START a CÍL
   const deduped: [number, number][] = [cleaned[0]];
-  for (let i = 1; i < cleaned.length; i++) {
+  for (let i = 1; i < cleaned.length - 1; i++) {
     const prev = deduped[deduped.length - 1];
     const curr = cleaned[i];
     if (Math.hypot(curr[0] - prev[0], curr[1] - prev[1]) > 0.000003) {
       deduped.push(curr);
     }
+  }
+  const finalPt = cleaned[cleaned.length - 1];
+  const lastDeduped = deduped[deduped.length - 1];
+  if (Math.hypot(finalPt[0] - lastDeduped[0], finalPt[1] - lastDeduped[1]) > 0.0000001 || deduped.length < 2) {
+    deduped.push(finalPt);
   }
 
   return deduped.length >= 2 ? deduped : cleaned;
@@ -253,8 +258,15 @@ export function renderRoute(
           type: 'FeatureCollection',
           features: []
         });
-        map.triggerRepaint();
       }
+      const endpointsSource = map.getSource('safe-route-endpoints-source') as maplibregl.GeoJSONSource | undefined;
+      if (endpointsSource) {
+        endpointsSource.setData({
+          type: 'FeatureCollection',
+          features: []
+        });
+      }
+      map.triggerRepaint();
     } catch (e) {
       console.warn('Chyba při promazávání safe-route-source:', e);
     }
@@ -290,12 +302,57 @@ export function renderRoute(
     }]
   };
 
+  const endpointFeatures: GeoJSON.Feature<GeoJSON.Point>[] = [
+    {
+      type: 'Feature',
+      properties: { kind: 'start' },
+      geometry: { type: 'Point', coordinates: validCoords[0] }
+    },
+    {
+      type: 'Feature',
+      properties: { kind: 'end' },
+      geometry: { type: 'Point', coordinates: validCoords[validCoords.length - 1] }
+    }
+  ];
+
+  // Doplňková mezitečka na krátkém koncovém/počátečním napojení, aby při velkém přiblížení nevznikala mezera k markeru
+  if (validCoords.length >= 2) {
+    const [s0, s1] = [validCoords[0], validCoords[1]];
+    if (Math.hypot(s1[0] - s0[0], s1[1] - s0[1]) > 0.00006) {
+      endpointFeatures.push({
+        type: 'Feature',
+        properties: { kind: 'start-mid' },
+        geometry: { type: 'Point', coordinates: [(s0[0] + s1[0]) / 2, (s0[1] + s1[1]) / 2] }
+      });
+    }
+    const [e0, e1] = [validCoords[validCoords.length - 2], validCoords[validCoords.length - 1]];
+    if (Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) > 0.00006) {
+      endpointFeatures.push({
+        type: 'Feature',
+        properties: { kind: 'end-mid' },
+        geometry: { type: 'Point', coordinates: [(e0[0] + e1[0]) / 2, (e0[1] + e1[1]) / 2] }
+      });
+    }
+  }
+
+  const endpointsData: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+    type: 'FeatureCollection',
+    features: endpointFeatures
+  };
+
   try {
     const source = map.getSource('safe-route-source') as maplibregl.GeoJSONSource | undefined;
     if (!source) {
       map.addSource('safe-route-source', { type: 'geojson', data: geojsonData });
     } else {
       source.setData(geojsonData);
+    }
+
+    const endpointsSource = map.getSource('safe-route-endpoints-source') as maplibregl.GeoJSONSource | undefined;
+    if (!endpointsSource) {
+      map.addSource('safe-route-endpoints-source', { type: 'geojson', data: endpointsData });
+    } else {
+      endpointsSource.setData(endpointsData);
     }
 
     const glowOpacity = isPending ? 0.50 : DEFAULT_GLOW_OPACITY;
@@ -339,7 +396,7 @@ export function renderRoute(
         source: 'safe-route-source',
         layout: {
           'symbol-placement': 'line',
-          'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 10, 6, 12, 8, 14, 11, 16, 14, 18, 17],
+          'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 10, 5, 12, 7, 14, 10, 16, 12, 18, 14],
           'icon-image': PEDESTRIAN_DOT_IMAGE_ID,
           'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.56, 12, 0.62, 14, 0.68, 16, 0.78, 18, 0.90],
           'icon-allow-overlap': true,
@@ -355,6 +412,30 @@ export function renderRoute(
     } else {
       map.setLayoutProperty('safe-route-core', 'visibility', 'visible');
       map.setPaintProperty('safe-route-core', 'icon-opacity', coreOpacity);
+    }
+
+    // 3. Přesné koncové tečky na souřadnicích • START a • CÍL (žádná viditelná mezera)
+    if (!map.getLayer('safe-route-endpoints')) {
+      map.addLayer({
+        id: 'safe-route-endpoints',
+        type: 'symbol',
+        source: 'safe-route-endpoints-source',
+        layout: {
+          'icon-image': PEDESTRIAN_DOT_IMAGE_ID,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.56, 12, 0.62, 14, 0.68, 16, 0.78, 18, 0.90],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-rotation-alignment': 'viewport',
+          'icon-pitch-alignment': 'viewport',
+          'visibility': 'visible'
+        },
+        paint: {
+          'icon-opacity': coreOpacity
+        }
+      });
+    } else {
+      map.setLayoutProperty('safe-route-endpoints', 'visibility', 'visible');
+      map.setPaintProperty('safe-route-endpoints', 'icon-opacity', coreOpacity);
     }
 
     map.triggerRepaint();

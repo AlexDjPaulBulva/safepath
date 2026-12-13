@@ -48,6 +48,10 @@ interface SidebarProps {
 }
 
 export function RouteSafetyBenefits() {
+  if (PAUSE_SAFE_ROUTING_FASTEST_ONLY) {
+    return null;
+  }
+
   const benefits = [
     {
       icon: '🚦',
@@ -262,10 +266,14 @@ function RouteCard({
             </div>
             <div className={`font-bold leading-tight ${hazardsCount === 0 ? 'text-emerald-400' : 'text-red-400'}`}>
               {hazardsCount === 0
-                ? '0 kolizních míst'
-                : `${hazardsCount} rizik`}
+                ? '0 rizik v okolí'
+                : hazardsCount === 1
+                  ? '1 rizikové místo'
+                  : hazardsCount >= 2 && hazardsCount <= 4
+                    ? `${hazardsCount} riziková místa`
+                    : `${hazardsCount} rizik v okolí`}
             </div>
-            <div className="text-[11px] text-slate-200/90 font-medium leading-snug">databáze nehod PČR</div>
+            <div className="text-[11px] text-slate-200/90 font-medium leading-snug">databáze nehod a incidentů</div>
           </div>
           <span className="absolute top-1.5 right-2 text-[10px] text-amber-400 font-semibold opacity-0 group-hover:opacity-100 transition-opacity">↗</span>
         </div>

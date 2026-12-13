@@ -5,7 +5,6 @@ import * as turf from '@turf/turf';
 import polyline from '@mapbox/polyline';
 
 import staticSafetyData from '../data/pragueStaticSafety.json';
-import incidentsData from '../data/incidents.json';
 import { useAppStore } from '../store/useAppStore';
 import { subscribeToChildSession, ChildSessionData } from '../lib/liveSync';
 import { RouteResult, getPointAlongRoute } from '../lib/routing';
@@ -27,6 +26,9 @@ import {
   MAP_ATTRIBUTION_OPTIONS,
   ensureBaseStyleAndLayers,
   updateCrossingsOverlayData,
+  getAllPragueHazards,
+  updateHazardsOverlayLayer,
+  buildHazardPopupHtml,
   MAP_BACKGROUND_COLOR
 } from './map/MapCore';
 import { getSafetyDataFusion } from '../lib/safetyDataFusion';
@@ -172,12 +174,14 @@ export function Map(props: MapEngineProps) {
     type: 'camera' | 'traffic_light' | 'school' | 'hazard' | 'haven';
     lng: number;
     lat: number;
-    marker: maplibregl.Marker;
-    popup: maplibregl.Popup;
+    marker?: maplibregl.Marker;
+    popup?: maplibregl.Popup;
+    popupHtml?: string;
     distanceAlongRoute: number;
   }
   const corridorMarkersRef = useRef<maplibregl.Marker[]>([]);
   const corridorFeaturesRef = useRef<CorridorFeatureItem[]>([]);
+  const activeHazardPopupRef = useRef<maplibregl.Popup | null>(null);
   const validCoordsRef = useRef<[number, number][]>([]);
   const clearCorridorElements = () => {
     corridorMarkersRef.current.forEach((marker) => marker.remove());
@@ -548,10 +552,47 @@ export function Map(props: MapEngineProps) {
     // Navigační kompas v pravém horním rohu
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
 
+    const activeHazardPopup = new maplibregl.Popup({
+      offset: 18,
+      closeButton: true,
+      maxWidth: '280px'
+    });
+    activeHazardPopupRef.current = activeHazardPopup;
+
+    const openHazardPopup = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      const feature = e.features?.[0];
+      if (!feature || feature.geometry.type !== 'Point') return;
+      const [hLng, hLat] = feature.geometry.coordinates as [number, number];
+      const fProps = (feature.properties || {}) as Record<string, any>;
+      const html = buildHazardPopupHtml(
+        {
+          title: fProps.title,
+          incidentType: fProps.incidentType,
+          summary: fProps.summary,
+          recommendation: fProps.recommendation,
+          timeOfDay: fProps.timeOfDay,
+          severity: Number(fProps.severity),
+          lng: hLng,
+          lat: hLat
+        },
+        validCoordsRef.current
+      );
+      activeHazardPopup.setLngLat([hLng, hLat]).setHTML(html).addTo(map);
+    };
+
+    map.on('mouseenter', 'hazards-incidents-layer', () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', 'hazards-incidents-layer', () => {
+      map.getCanvas().style.cursor = '';
+    });
+    map.on('click', 'hazards-incidents-layer', openHazardPopup);
+
     map.on('load', () => {
       map.resize();
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
+      updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
@@ -566,6 +607,7 @@ export function Map(props: MapEngineProps) {
     map.on('style.load', () => {
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
+      updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       const coords = (validCoordsRef.current && validCoordsRef.current.length >= 2)
@@ -730,8 +772,10 @@ export function Map(props: MapEngineProps) {
       const sLng = props.startPoint.lng;
       const sLat = props.startPoint.lat;
       const first = resultCoords[0];
-      if (Math.hypot(first[0] - sLng, first[1] - sLat) > 0.000005) {
+      if (Math.hypot(first[0] - sLng, first[1] - sLat) > 0.0000005) {
         resultCoords.unshift([sLng, sLat]);
+      } else {
+        resultCoords[0] = [sLng, sLat];
       }
     }
 
@@ -740,8 +784,10 @@ export function Map(props: MapEngineProps) {
       const eLng = props.endPoint.lng;
       const eLat = props.endPoint.lat;
       const last = resultCoords[resultCoords.length - 1];
-      if (Math.hypot(last[0] - eLng, last[1] - eLat) > 0.000005) {
+      if (Math.hypot(last[0] - eLng, last[1] - eLat) > 0.0000005) {
         resultCoords.push([eLng, eLat]);
+      } else {
+        resultCoords[resultCoords.length - 1] = [eLng, eLat];
       }
     }
 
@@ -812,7 +858,7 @@ export function Map(props: MapEngineProps) {
     }
   }, [validCoords, isRoutePending, isMapLoaded]);
 
-  // Automatické přizpůsobení pohledu na novou trasu s rozumným maxZoom a odsazením za postranním panelem
+  // Chytré automatické přizpůsobení pohledu na každou novou trasu (~60–75 % viditelné plochy mapy)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !isMapLoaded || !validCoords || validCoords.length < 2) {
@@ -822,17 +868,17 @@ export function Map(props: MapEngineProps) {
       return;
     }
 
-    const routeSignature = `${validCoords[0].join(',')}-${validCoords[validCoords.length - 1].join(',')}`;
+    const routeSignature = `${validCoords[0].join(',')}-${validCoords[validCoords.length - 1].join(',')}-${validCoords.length}`;
     if (lastFittedRouteIdRef.current === routeSignature) return;
     lastFittedRouteIdRef.current = routeSignature;
 
-    // Odsazení zohledňující šířku levého postranního panelu na desktopu (~420 px), horní ovládací prvky (SafePass, režim dětí) a mobilní prvky
+    // Kontejner mapy je na desktopu již vpravo od levého panelu (flex-1), proto nepoužíváme dvojitý levý offset
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
     const fitPadding = isDesktop
-      ? { top: 130, bottom: 95, left: 430, right: 105 }
-      : { top: 110, bottom: 85, left: 60, right: 60 };
+      ? { top: 100, bottom: 110, left: 80, right: 80 }
+      : { top: 90, bottom: 190, left: 60, right: 60 };
 
-    // Sestavení ohraničujícího obdélníku zahrnujícího trasu i samotné markery • START a • CÍL
+    // Sestavení ohraničujícího obdélníku zahrnujícího celou trasu i markery • START a • CÍL
     const bounds = new maplibregl.LngLatBounds();
     validCoords.forEach((c) => bounds.extend(c));
     if (props.startPoint) {
@@ -842,43 +888,41 @@ export function Map(props: MapEngineProps) {
       bounds.extend([props.endPoint.lng, props.endPoint.lat]);
     }
 
-    // Pokud uživatel kliká v rámci aktuálního výřezu mapy a START i CÍL jsou již pohodlně viditelné v zorném poli,
-    // nespouštíme agresivní přibližování ani skok kamery.
+    // Plynulé zarámování trasy v rozsahu zoomu 12 až 16.5, aby krátké trasy nebyly z výšky celé Prahy
     try {
-      const canvas = map.getCanvas();
-      const w = canvas.width;
-      const h = canvas.height;
-
-      const checkPoints: [number, number][] = [];
-      if (props.startPoint) checkPoints.push([props.startPoint.lng, props.startPoint.lat]);
-      if (props.endPoint) checkPoints.push([props.endPoint.lng, props.endPoint.lat]);
-      checkPoints.push(validCoords[0]);
-      checkPoints.push(validCoords[validCoords.length - 1]);
-
-      const allVisibleInView = checkPoints.length > 0 && checkPoints.every(([lng, lat]) => {
-        const pt = map.project([lng, lat]);
-        return (
-          pt.x >= fitPadding.left + 25 &&
-          pt.x <= w - fitPadding.right - 25 &&
-          pt.y >= fitPadding.top + 25 &&
-          pt.y <= h - fitPadding.bottom - 25
-        );
+      const targetCamera = map.cameraForBounds(bounds, {
+        padding: fitPadding,
+        maxZoom: 16.5
       });
 
-      if (allVisibleInView && map.getZoom() <= 16.0) {
+      if (targetCamera && typeof targetCamera.zoom === 'number') {
+        const clampedZoom = Math.max(12, Math.min(16.5, targetCamera.zoom));
+        map.easeTo({
+          center: targetCamera.center,
+          zoom: clampedZoom,
+          bearing: 0,
+          duration: 550,
+          essential: true
+        });
         return;
       }
     } catch {
-      // Pokračovat standardním fitBounds
+      // Fallback na fitBounds níže
     }
 
-    // Plynulý jednorázový posun s bezpečným maxZoom (max 15.5), aby START i CÍL zůstaly vždy viditelné s dostatečným horním odstupem
     map.fitBounds(bounds, {
       padding: fitPadding,
-      maxZoom: 15.5,
-      duration: 500
+      maxZoom: 16.5,
+      duration: 550
     });
   }, [validCoords, isMapLoaded, props.startPoint, props.endPoint]);
+
+  // Synchronizace viditelnosti vrstvy červených vykřičníků (incidenty a kolizní místa)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isMapLoaded) return;
+    updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+  }, [isMapLoaded, props.layers?.incidents]);
 
   // Podpora pro volitelnou linku nejrychlejší alternativní trasy
   useEffect(() => {
@@ -1058,18 +1102,6 @@ export function Map(props: MapEngineProps) {
       safeHavens: props.safeHavens
     }) || [];
 
-    const rawIncidents = Array.isArray(incidentsData) 
-      ? incidentsData 
-      : (incidentsData as any)?.incidents || (incidentsData as any)?.features || [];
-    
-    const incidentPoints = rawIncidents.map((inc: any) => ({
-      lat: inc.lat ?? inc.geometry?.coordinates?.[1],
-      lng: inc.lng ?? inc.geometry?.coordinates?.[0],
-      type: 'hazard',
-      name: inc.title || inc.name || 'Rizikové místo',
-      description: inc.description || 'Hlášený incident v databázi'
-    }));
-
     const fusion = getSafetyDataFusion();
     const schoolCoverage = fusion.checkSchoolCorridorCoverage(validCoords);
     const schoolPoints = (schoolCoverage.badgePoints || []).map((b, idx) => ({
@@ -1081,9 +1113,9 @@ export function Map(props: MapEngineProps) {
       description: b.description || 'Chráněný přístupový koridor základní školy (IPR Praha)'
     }));
 
-    const allSafetyPoints = [...basePoints, ...incidentPoints, ...schoolPoints];
+    const allSafetyPoints = [...basePoints, ...schoolPoints];
 
-    // Rychlý BBox trasy v stupních (~80 m tolerance)
+    // Rychlý BBox trasy v stupních (~85 m pro kamery/přechody, ~300 m pro okolní incidenty a kolizní místa)
     let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
     for (let i = 0; i < validCoords.length; i++) {
       const [lng, lat] = validCoords[i];
@@ -1099,14 +1131,14 @@ export function Map(props: MapEngineProps) {
     const bMinLat = minLat - padLat;
     const bMaxLat = maxLat + padLat;
 
-    // 1. Krok: Okamžitý BBox pre-filter (zahodí 99 % bodů za 0.1 ms bez zatížení CPU)
+    // 1. Krok: Okamžitý BBox pre-filter pro bezpečnostní body koridoru
     const candidates = allSafetyPoints.filter((pt: any) => {
       const pLng = Number(pt.lng ?? pt.longitude ?? pt.lon);
       const pLat = Number(pt.lat ?? pt.latitude);
       return pLng >= bMinLng && pLng <= bMaxLng && pLat >= bMinLat && pLat <= bMaxLat;
     });
 
-    // 2. Krok: Přesný Turf výpočet pouze pro jednotky zbývajících kandidátů
+    // 2. Krok: Přesný Turf výpočet pro kamery/přechody/školy (<= 50 m)
     const corridorPoints = candidates.filter((pt: any) => {
       try {
         const pLng = Number(pt.lng ?? pt.longitude ?? pt.lon);
@@ -1118,19 +1150,58 @@ export function Map(props: MapEngineProps) {
       }
     });
 
+    // 3. Krok: Okolní riziková místa a incidenty z databáze (v okruhu 250 m od trasy) pro kartu RIZIKA a fokusování
+    const allHazards = getAllPragueHazards();
+    const hPadLng = 0.0040;
+    const hPadLat = 0.0028;
+    const nearbyHazards = allHazards.filter((h) => {
+      if (
+        h.lng < minLng - hPadLng ||
+        h.lng > maxLng + hPadLng ||
+        h.lat < minLat - hPadLat ||
+        h.lat > maxLat + hPadLat
+      ) {
+        return false;
+      }
+      try {
+        return turf.pointToLineDistance(turf.point([h.lng, h.lat]), routeLine, { units: 'meters' }) <= 250;
+      } catch {
+        return false;
+      }
+    });
+
     // 5. Rozdělení kategorií
     const cameras = corridorPoints.filter((p: any) => p.type === 'camera' || p.type === 'mks' || String(p.name || '').toLowerCase().includes('kamera'));
     const havens = corridorPoints.filter((p: any) => p.type === 'safe_haven' || p.type === 'haven');
-    const hazards = corridorPoints.filter((p: any) => p.type === 'hazard' || p.type === 'incident');
     const schools = corridorPoints.filter((p: any) => p.type === 'school');
-    const crossings = corridorPoints.filter((p: any) => !cameras.includes(p) && !havens.includes(p) && !hazards.includes(p) && !schools.includes(p));
+    const crossings = corridorPoints.filter((p: any) => !cameras.includes(p) && !havens.includes(p) && !schools.includes(p));
 
-    // Synchronizace se Sidebarem
+    // Synchronizace se Sidebarem (včetně reálného počtu rizik v okolí trasy)
     setActiveSafetyStats({
       camerasCount: cameras.length,
       crossingsCount: crossings.length,
-      hazardsCount: hazards.length,
+      hazardsCount: nearbyHazards.length,
       havensCount: havens.length
+    });
+
+    // Registrace okolních rizik do corridorFeaturesRef pro proklik z levého panelu (červené vykřičníky kreslí vrstva hazards-incidents-layer)
+    nearbyHazards.forEach((h) => {
+      let distAlong = 0;
+      let minD = Infinity;
+      for (let i = 0; i < validCoords.length; i++) {
+        const d = (validCoords[i][0] - h.lng) ** 2 + (validCoords[i][1] - h.lat) ** 2;
+        if (d < minD) {
+          minD = d;
+          distAlong = i;
+        }
+      }
+      corridorFeaturesRef.current.push({
+        type: 'hazard',
+        lng: h.lng,
+        lat: h.lat,
+        popupHtml: buildHazardPopupHtml(h, validCoords),
+        distanceAlongRoute: distAlong
+      });
     });
 
     // 6. Vykreslení vektorových markerů s FOV radarem a Popupy
@@ -1139,7 +1210,6 @@ export function Map(props: MapEngineProps) {
       const pLat = Number(pt.lat ?? pt.latitude);
       const isCam = cameras.includes(pt);
       const isHaven = havens.includes(pt);
-      const isHazard = hazards.includes(pt);
       const isSchool = schools.includes(pt);
 
       const el = document.createElement('div');
@@ -1174,15 +1244,6 @@ export function Map(props: MapEngineProps) {
           </svg>
         `;
         popupContent = `<div class="p-1 text-xs"><b class="text-rose-600">🛡️ Safe Haven: ${pt.name || 'Nouzový úkryt'}</b><div class="text-slate-500 text-[11px] mt-0.5">${pt.description || 'Ověřené bezpečné místo pro dítě'}</div></div>`;
-      } else if (isHazard) {
-        el.style.background = '#f59e0b';
-        el.style.border = '2px solid #0f172a';
-        el.innerHTML = `
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="#0f172a">
-            <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
-          </svg>
-        `;
-        popupContent = `<div class="p-1 text-xs"><b class="text-amber-600">⚠️ Rizikové místo</b><div class="text-slate-500 text-[11px] mt-0.5">${pt.name || pt.description}</div></div>`;
       } else if (isSchool) {
         el.style.background = '#4f46e5';
         el.style.border = '2px solid #ffffff';
@@ -1227,7 +1288,7 @@ export function Map(props: MapEngineProps) {
       }
 
       corridorFeaturesRef.current.push({
-        type: isCam ? 'camera' : isHaven ? 'haven' : isHazard ? 'hazard' : isSchool ? 'school' : 'traffic_light',
+        type: isCam ? 'camera' : isHaven ? 'haven' : isSchool ? 'school' : 'traffic_light',
         lng: pLng,
         lat: pLat,
         marker,
@@ -1293,19 +1354,22 @@ export function Map(props: MapEngineProps) {
         essential: true
       });
 
-      // Zviditelnit marker i při menším přiblížení a zvýraznit animací
-      const el = target.marker.getElement();
-      if (el) {
-        el.style.display = 'flex';
-        el.style.transform = 'scale(1.5)';
-        setTimeout(() => {
-          if (el) el.style.transform = 'scale(1)';
-        }, 400);
-      }
+      // Zviditelnit marker i při menším přiblížení a zvýraznit animací (pokud jde o DOM marker)
+      if (target.marker) {
+        const el = target.marker.getElement();
+        if (el) {
+          el.style.display = 'flex';
+          el.style.transform = 'scale(1.5)';
+          setTimeout(() => {
+            if (el) el.style.transform = 'scale(1)';
+          }, 400);
+        }
 
-      // Otevřít popup markeru
-      if (!target.popup.isOpen()) {
-        target.marker.togglePopup();
+        if (target.popup && !target.popup.isOpen()) {
+          target.marker.togglePopup();
+        }
+      } else if (target.popupHtml && activeHazardPopupRef.current) {
+        activeHazardPopupRef.current.setLngLat(lngLat).setHTML(target.popupHtml).addTo(map);
       }
       return;
     }

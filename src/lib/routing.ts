@@ -125,7 +125,7 @@ export interface RouteResult {
  * přechodových omezení, RÚIAN přichytávání či bezpečnostního skórování.
  * Pro návrat k plnému bezpečnostnímu routingu stačí přepnout zpět na `false`.
  */
-export const PAUSE_SAFE_ROUTING_FASTEST_ONLY = true;
+export const PAUSE_SAFE_ROUTING_FASTEST_ONLY = false;
 
 // Připravená podpora pro Valhalla pedestrian API (s preferencí chodníků a pěších zón)
 export const VALHALLA_PEDESTRIAN_URL = 'https://valhalla1.openstreetmap.de/route';
@@ -939,6 +939,7 @@ function evaluateRoute(
 
     let maxIncidentSeverity = 0;
     for (const incident of incidentsData) {
+      if (!Array.isArray(incident.coordinates) || incident.coordinates.length < 2) continue;
       const dist = getDistance(midPoint[0], midPoint[1], incident.coordinates[0], incident.coordinates[1]);
       if (dist <= 80 && incident.severity > maxIncidentSeverity) {
         maxIncidentSeverity = incident.severity;
@@ -1882,15 +1883,13 @@ export async function fetchOSRMRoute(
     return fastestOnlyResult;
   }
 
-  // 1. RÚIAN First/Last Mile Snapping na uliční čáru chodníku (do 25 m, aby nedocházelo k přeskokům mezi bloky)
+  // 1. Zachování přesných souřadnic START/CÍL bez odskoku od markerů (navazují přímo na konec trasy)
   const fusion = getSafetyDataFusion();
-  const snappedStart = fusion.snapToNearestRuianEntrance(sLat, sLng, 25);
-  const snappedEnd = fusion.snapToNearestRuianEntrance(eLat, eLng, 25);
 
-  const routeSLat = snappedStart ? snappedStart.lat : sLat;
-  const routeSLng = snappedStart ? snappedStart.lng : sLng;
-  const routeELat = snappedEnd ? snappedEnd.lat : eLat;
-  const routeELng = snappedEnd ? snappedEnd.lng : eLng;
+  const routeSLat = sLat;
+  const routeSLng = sLng;
+  const routeELat = eLat;
+  const routeELng = eLng;
 
   // 2. Asynchronní příprava / vytěžení přechodů pro aktivní oblast
   const bbox = {

@@ -1,5 +1,7 @@
 import enrichedData from '../data/pragueEnrichedSafety.json';
 import staticData from '../data/pragueStaticSafety.json';
+import { mockSafetyZones } from '../data/mock-zones';
+import { pointInPolygon } from './safety-engine';
 import { PRAGUE_ROAD_CORRIDORS } from './pedestrianGeometryEngine';
 
 export interface GeocodeResult {
@@ -12,10 +14,11 @@ export interface GeocodeResult {
 const reverseGeocodeCache = new Map<string, string>();
 
 /**
- * Klíčové uliční kotvy a známé lokality v centrální Praze (Nové Město, Vinohrady, Vyšehrad, Albertov, Nusle).
- * Zajišťuje 100% offline spolehlivost pro určení reálného názvu ulice i při výpadku sítě.
+ * Klíčové uliční kotvy, parky a čtvrti napříč celou Prahou.
+ * Zajišťuje 100% offline spolehlivost pro určení čitelného názvu lokality i v parcích a mimo zástavbu.
  */
 const PRAGUE_KEY_STREET_ANCHORS: Array<{ name: string; lat: number; lng: number }> = [
+  // Praha 2 / Nové Město / Vinohrady / Vyšehrad / Nusle
   { name: 'Na Slupi 4', lat: 50.0694, lng: 14.4208 },
   { name: 'Albertov 4', lat: 50.0698, lng: 14.4230 },
   { name: 'Ke Karlovu 6', lat: 50.0715, lng: 14.4285 },
@@ -60,13 +63,56 @@ const PRAGUE_KEY_STREET_ANCHORS: Array<{ name: string; lat: number; lng: number 
   { name: 'Londýnská 30', lat: 50.0745, lng: 14.4345 },
   { name: 'Rumunská 18', lat: 50.0740, lng: 14.4315 },
   { name: 'Bruselská 10', lat: 50.0715, lng: 14.4335 },
-  { name: 'Šafaříkova 5', lat: 50.0700, lng: 14.4345 }
+  { name: 'Šafaříkova 5', lat: 50.0700, lng: 14.4345 },
+  // Parky, Strahov, Petřín, Smíchov, Hradčany, Malá Strana a širší Praha
+  { name: 'Petřín / Strahov', lat: 50.0859, lng: 14.3889 },
+  { name: 'Petřínské sady', lat: 50.0835, lng: 14.3955 },
+  { name: 'Kinského zahrada / Petřín', lat: 50.0788, lng: 14.3990 },
+  { name: 'Strahov / Stadion', lat: 50.0805, lng: 14.3870 },
+  { name: 'Pohořelec / Hradčany', lat: 50.0878, lng: 14.3895 },
+  { name: 'Pražský hrad / Hradčany', lat: 50.0909, lng: 14.4005 },
+  { name: 'Malá Strana / Újezd', lat: 50.0815, lng: 14.4045 },
+  { name: 'Kampa / Malá Strana', lat: 50.0848, lng: 14.4085 },
+  { name: 'Staré Město / Staroměstské nám.', lat: 50.0875, lng: 14.4212 },
+  { name: 'Josefov / Pařížská', lat: 50.0902, lng: 14.4185 },
+  { name: 'Smíchov / Anděl', lat: 50.0715, lng: 14.4038 },
+  { name: 'Arbesovo náměstí / Smíchov', lat: 50.0760, lng: 14.4045 },
+  { name: 'Sacré Coeur / Mrázovka', lat: 50.0738, lng: 14.3955 },
+  { name: 'Erbenova / Smíchov', lat: 50.0725, lng: 14.3945 },
+  { name: 'Košíře / Klamovka', lat: 50.0718, lng: 14.3805 },
+  { name: 'Park Ladronka / Břevnov', lat: 50.0775, lng: 14.3610 },
+  { name: 'Břevnov / Bělohorská', lat: 50.0845, lng: 14.3710 },
+  { name: 'Střešovice / Na Ořechovce', lat: 50.0925, lng: 14.3845 },
+  { name: 'Dejvice / Vítězné náměstí', lat: 50.1002, lng: 14.3955 },
+  { name: 'Letenské sady / Letná', lat: 50.0958, lng: 14.4175 },
+  { name: 'Královská obora Stromovka', lat: 50.1060, lng: 14.4190 },
+  { name: 'Holešovice / Strossmayerovo nám.', lat: 50.0988, lng: 14.4335 },
+  { name: 'Karlín / Křižíkova', lat: 50.0928, lng: 14.4470 },
+  { name: 'Žižkov / Olšanské náměstí', lat: 50.0827, lng: 14.4552 },
+  { name: 'Park Parukářka / Žižkov', lat: 50.0852, lng: 14.4620 },
+  { name: 'Vítkov / Žižkov', lat: 50.0885, lng: 14.4525 },
+  { name: 'Riegrovy sady / Vinohrady', lat: 50.0805, lng: 14.4422 },
+  { name: 'Havlíčkovy sady (Grébovka)', lat: 50.0698, lng: 14.4455 },
+  { name: 'Folimanka / Nusle', lat: 50.0668, lng: 14.4302 },
+  { name: 'Vyšehrad / Park', lat: 50.0644, lng: 14.4175 },
+  { name: 'Podolí / Podolské nábřeží', lat: 50.0565, lng: 14.4150 },
+  { name: 'Pankrác / Arkády', lat: 50.0510, lng: 14.4395 },
+  { name: 'Vršovice / Kubánské náměstí', lat: 50.0702, lng: 14.4745 },
+  { name: 'Strašnice / Průběžná', lat: 50.0735, lng: 14.4920 },
+  { name: 'Krč / Michelský les', lat: 50.0365, lng: 14.4585 },
+  { name: 'Radlice / Jinonice', lat: 50.0575, lng: 14.3785 },
+  { name: 'Motol / Cibulka', lat: 50.0675, lng: 14.3545 },
+  { name: 'Libeň / Palmovka', lat: 50.1040, lng: 14.4740 },
+  { name: 'Vysočany / Kolbenova', lat: 50.1105, lng: 14.5020 },
+  { name: 'Troja / ZOO Praha', lat: 50.1170, lng: 14.4075 },
+  { name: 'Prosek / Střížkov', lat: 50.1215, lng: 14.4950 },
+  { name: 'Chodov / Jižní Město', lat: 50.0315, lng: 14.4910 },
+  { name: 'Modřany / Lhotka', lat: 50.0085, lng: 14.4140 }
 ];
 
 /**
- * Rychlé lokální určení ulice / adresního bodu z offline databází RÚIAN,
- * THMP lamp, světelných křižovatek a hlavních pražských koridorů.
- * Spolehlivě vrací reálnou ulici okamžitě i bez sítě.
+ * Rychlé lokální určení ulice, parku nebo čtvrti z offline databází RÚIAN,
+ * parkových zón, THMP lamp, křižovatek a kotev po celé Praze.
  */
 export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
   try {
@@ -86,8 +132,17 @@ export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
       if (bestRuian.street) return `${bestRuian.street} ${bestRuian.houseNumber || ''}`.trim();
     }
 
-    // 2. Zkontroluj pražské uliční kotvy s číslem popisným/orientačním (do ~350 m)
-    let bestAnchor: any = null;
+    // 2. Zkontroluj známé parkové a dopravní zóny (polygon test)
+    if (Array.isArray(mockSafetyZones)) {
+      for (const zone of mockSafetyZones) {
+        if (zone.name && Array.isArray(zone.coordinates) && pointInPolygon([lat, lng], zone.coordinates)) {
+          return zone.name;
+        }
+      }
+    }
+
+    // 3. Zkontroluj celopražské kotvy (ulice, parky, čtvrti) do ~450 m
+    let bestAnchor: { name: string; lat: number; lng: number } | null = null;
     let minAnchorDist = Infinity;
     for (const anchor of PRAGUE_KEY_STREET_ANCHORS) {
       const d = Math.hypot(anchor.lat - lat, anchor.lng - lng);
@@ -96,11 +151,11 @@ export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
         bestAnchor = anchor;
       }
     }
-    if (bestAnchor && minAnchorDist < 0.0035) {
+    if (bestAnchor && minAnchorDist < 0.0045) {
       return bestAnchor.name;
     }
 
-    // 3. Zkontroluj THMP lampy veřejného osvětlení (do ~150 m)
+    // 4. Zkontroluj THMP lampy veřejného osvětlení (do ~150 m)
     const thmpLamps = (enrichedData as any)?.thmpLamps || [];
     let bestLamp: any = null;
     let minLampDist = Infinity;
@@ -116,7 +171,7 @@ export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
       return bestLamp.streetName;
     }
 
-    // 4. Zkontroluj křižovatky s uličními názvy (do ~250 m)
+    // 5. Zkontroluj křižovatky s uličními názvy (do ~250 m)
     const crossings = (staticData as any)?.crossings || [];
     let bestCrossing: any = null;
     let minCrossingDist = Infinity;
@@ -132,7 +187,7 @@ export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
       return `ul. ${bestCrossing.streetName}`;
     }
 
-    // 5. Zkontroluj hlavní pražské koridory
+    // 6. Zkontroluj hlavní pražské koridory
     if (Array.isArray(PRAGUE_ROAD_CORRIDORS)) {
       for (const corridor of PRAGUE_ROAD_CORRIDORS) {
         if (!corridor.name) continue;
@@ -145,11 +200,6 @@ export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
       }
     }
 
-    // 6. Pokud je v dosahu širší uliční kotva (do 1.2 km), použij ji pro reálný název ulice
-    if (bestAnchor && minAnchorDist < 0.0120) {
-      return bestAnchor.name;
-    }
-
     // 7. Školní koridory IPR
     const schools = (enrichedData as any)?.iprSchoolCorridors || [];
     for (const school of schools) {
@@ -158,6 +208,15 @@ export function getLocalStreetOrPlace(lat: number, lng: number): string | null {
       if (d < 0.0025) {
         return school.schoolName || 'Školní zóna';
       }
+    }
+
+    // 8. Garantovaný fallback uvnitř Prahy (park / čtvrť / nejbližší lokalita místo surových souřadnic)
+    const isInGreaterPrague = lat >= 49.94 && lat <= 50.18 && lng >= 14.22 && lng <= 14.72;
+    if (bestAnchor && (isInGreaterPrague || minAnchorDist < 0.04)) {
+      return minAnchorDist < 0.015 ? bestAnchor.name : `Okolí ${bestAnchor.name}`;
+    }
+    if (isInGreaterPrague) {
+      return 'Praha';
     }
   } catch (e) {
     console.warn('Chyba při čtení lokální geodatabáze:', e);
@@ -235,8 +294,9 @@ export async function reverseGeocode(lat: number, lng: number, signal?: AbortSig
         if (data && data.address) {
           const road = data.address.road || data.address.pedestrian || data.address.footway || data.address.path || data.address.cycleway || data.address.street;
           const houseNumber = data.address.house_number || data.address.streetnumber || data.address.conscriptionnumber || data.address.housename || '';
-          const poi = data.address.amenity || data.address.leisure || data.address.tourism || data.address.public_building || data.address.historic || data.address.shop;
-          const district = data.address.city_district || data.address.suburb || data.address.quarter || data.address.neighbourhood;
+          const parkOrNature = data.address.park || data.address.garden || data.address.forest || data.address.leisure || data.address.natural;
+          const poi = parkOrNature || data.address.amenity || data.address.tourism || data.address.public_building || data.address.historic || data.address.shop;
+          const district = data.address.suburb || data.address.quarter || data.address.neighbourhood || data.address.city_district;
           const city = data.address.city || data.address.town || data.address.village || 'Praha';
 
           let resolved = '';
@@ -244,24 +304,21 @@ export async function reverseGeocode(lat: number, lng: number, signal?: AbortSig
             if (houseNumber) {
               resolved = `${road} ${houseNumber}`;
             } else if (localFallback && /\d+/.test(localFallback) && localFallback.toLowerCase().includes(road.toLowerCase())) {
-              // Upřednostnění přesného čísla popisného/orientačního z lokální RÚIAN/geodatabáze
-              resolved = localFallback;
-            } else if (localFallback && /\d+/.test(localFallback)) {
+              // Upřednostnění přesného čísla popisného/orientačního stejné ulice z lokální databáze
               resolved = localFallback;
             } else {
               resolved = road;
             }
           } else if (poi) {
-            resolved = houseNumber ? `${poi} ${houseNumber}` : (district ? `${poi}, ${district}` : poi);
+            resolved = houseNumber
+              ? `${poi} ${houseNumber}`
+              : (district && !poi.toLowerCase().includes(district.toLowerCase()) ? `${poi}, ${district}` : poi);
           } else if (district) {
-            resolved = `${district}, ${city}`;
+            resolved = localFallback && localFallback !== 'Praha' ? localFallback : `${district}, ${city}`;
+          } else if (localFallback) {
+            resolved = localFallback;
           } else if (city) {
             resolved = `${city}`;
-          }
-
-          // Pokud resolved stále nemá číslo domu, ale lokální databáze ano, upřednostníme adresu s číslem
-          if (localFallback && /\d+/.test(localFallback) && (!resolved || !/\d+/.test(resolved))) {
-            resolved = localFallback;
           }
 
           if (resolved) {
