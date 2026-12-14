@@ -4,6 +4,7 @@ import { AddressSearchInput } from './AddressSearchInput';
 import { SafeHavenFeature } from '../lib/opendata';
 import { RouteResult, PAUSE_SAFE_ROUTING_FASTEST_ONLY } from '../lib/routing';
 import { TransitRouteResult } from '../lib/transitRouting';
+import { SmartSafetyRecommendation } from '../lib/routeEvaluator';
 import { SafetyReveal } from '../types/safety';
 import { PrivacyModal } from './PrivacyModal';
 import { terminateChildNavigation, dispatchRouteToChild } from '../lib/liveSync';
@@ -49,6 +50,7 @@ interface SidebarProps {
   travelMode?: 'walk' | 'transit';
   onChangeTravelMode?: (mode: 'walk' | 'transit') => void;
   transitRoute?: TransitRouteResult | null;
+  safetyRecommendation?: SmartSafetyRecommendation | null;
 }
 
 export const RouteSafetyBenefits = React.memo(function RouteSafetyBenefits() {
@@ -132,11 +134,67 @@ export function extractRouteCoordinates(route: any): [number, number][] {
   return [];
 }
 
+function RecommendedCheckBadge({
+  recommended,
+  activeMode,
+}: {
+  recommended: boolean;
+  activeMode?: 'walk' | 'transit' | null;
+}) {
+  if (!recommended) return null;
+  const tone =
+    activeMode === 'walk'
+      ? 'bg-emerald-950/55 text-emerald-100 border-emerald-200/75'
+      : activeMode === 'transit'
+        ? 'bg-emerald-400 text-slate-950 border-emerald-200/80'
+        : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50';
+  return (
+    <span
+      title="Systémem vyhodnoceno jako bezpečnější volba"
+      aria-label="Bezpečnější volba"
+      className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border text-[9px] font-black leading-none shrink-0 ${tone}`}
+    >
+      ✓
+    </span>
+  );
+}
+
+function SmartSelectionBanner({
+  safetyRecommendation,
+  travelMode,
+}: {
+  safetyRecommendation?: SmartSafetyRecommendation | null;
+  travelMode: 'walk' | 'transit';
+}) {
+  if (!safetyRecommendation) return null;
+  const matchesRecommendation = travelMode === safetyRecommendation.recommendedMode;
+  const recommendedLabel = safetyRecommendation.recommendedMode === 'transit' ? 'MHD + pěšky' : 'Pěšky';
+  const selectedLabel = travelMode === 'transit' ? 'MHD + pěšky' : 'Pěšky';
+
+  if (matchesRecommendation) {
+    return (
+      <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35 text-[11px] font-medium text-emerald-200 leading-snug mb-2.5 flex items-start gap-1.5">
+        <span className="text-emerald-400 font-black shrink-0 mt-px" aria-hidden="true">✓</span>
+        <span>{safetyRecommendation.reason}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-2.5 py-1.5 rounded-lg bg-slate-800/80 border border-slate-600/70 text-[11px] font-medium text-slate-300 leading-snug mb-2.5 flex items-start gap-1.5">
+      <span className="text-slate-400 shrink-0 mt-px" aria-hidden="true">•</span>
+      <span>Ručně zvoleno {selectedLabel} (systém doporučuje {recommendedLabel}).</span>
+    </div>
+  );
+}
+
 const RouteCard = React.memo(function RouteCard({ 
   route, 
   onMetricHover,
   onRouteCalculated,
-  onFocusFeature
+  onFocusFeature,
+  travelMode = 'transit',
+  safetyRecommendation = null
 }: { 
   route: RouteStats | null; 
   onMetricHover: (reveal: SafetyReveal | null) => void;
@@ -148,6 +206,8 @@ const RouteCard = React.memo(function RouteCard({
   isSelected?: boolean;
   onSelect?: () => void;
   isSingleRoute?: boolean;
+  travelMode?: 'walk' | 'transit';
+  safetyRecommendation?: SmartSafetyRecommendation | null;
 }) {
   if (!route) {
     return null;
@@ -184,6 +244,7 @@ const RouteCard = React.memo(function RouteCard({
         <span>{PAUSE_SAFE_ROUTING_FASTEST_ONLY ? 'Nejrychlejší trasa' : 'Doporučená bezpečná trasa'}</span>
       </h4>
       <p className="text-xs text-slate-400 mb-2 leading-relaxed">{route.description}</p>
+      <SmartSelectionBanner safetyRecommendation={safetyRecommendation} travelMode={travelMode} />
       <p className="text-xs text-emerald-200/90 mb-3 leading-relaxed border-l-2 border-emerald-500/60 pl-2 font-medium">
         {route.aiAdvice}
       </p>
@@ -327,7 +388,7 @@ export const Sidebar = React.memo(function Sidebar({
   isSimulating = false, onToggleSimulation, activeProfiles = ['parent'], activeMode, onMetricHover,
   isRoutingLoading = false, routingError = null,
   userLocation = null, onRecenterGps, onRouteCalculated,
-  travelMode = 'transit', onChangeTravelMode, transitRoute = null
+  travelMode = 'transit', onChangeTravelMode, transitRoute = null, safetyRecommendation = null
 }: SidebarProps) {
   const handleSelectStartCoords = onSelectStartCoords || onSelectStart;
   const handleSelectEndCoords = onSelectEndCoords || onSelectEnd;
@@ -616,6 +677,10 @@ export const Sidebar = React.memo(function Sidebar({
               >
                 <span>🚋</span>
                 <span>MHD + pěšky</span>
+                <RecommendedCheckBadge
+                  recommended={safetyRecommendation?.recommendedMode === 'transit'}
+                  activeMode={travelMode === 'transit' ? 'transit' : null}
+                />
               </button>
               <button
                 type="button"
@@ -628,6 +693,10 @@ export const Sidebar = React.memo(function Sidebar({
               >
                 <span>🚶</span>
                 <span>Pěšky</span>
+                <RecommendedCheckBadge
+                  recommended={safetyRecommendation?.recommendedMode === 'walk'}
+                  activeMode={travelMode !== 'transit' ? 'walk' : null}
+                />
               </button>
             </div>
           </div>
@@ -725,7 +794,7 @@ export const Sidebar = React.memo(function Sidebar({
               onSelect={onSelectEnd}
               iconColor="text-blue-400"
             />
-            {/* Dvoutlačítkový přepínač režimu dopravy: MHD + pěšky (výchozí) vs. Pěšky */}
+            {/* Dvoutlačítkový přepínač režimu dopravy: MHD + pěšky vs. Pěšky (s ✓ indikátorem bezpečnější volby) */}
             <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-800/95 border border-slate-700/80" role="group" aria-label="Režim dopravy">
               <button
                 type="button"
@@ -738,6 +807,10 @@ export const Sidebar = React.memo(function Sidebar({
               >
                 <span>🚋</span>
                 <span>MHD + pěšky</span>
+                <RecommendedCheckBadge
+                  recommended={safetyRecommendation?.recommendedMode === 'transit'}
+                  activeMode={travelMode === 'transit' ? 'transit' : null}
+                />
               </button>
               <button
                 type="button"
@@ -750,6 +823,10 @@ export const Sidebar = React.memo(function Sidebar({
               >
                 <span>🚶</span>
                 <span>Pěšky</span>
+                <RecommendedCheckBadge
+                  recommended={safetyRecommendation?.recommendedMode === 'walk'}
+                  activeMode={travelMode !== 'transit' ? 'walk' : null}
+                />
               </button>
             </div>
           </div>
@@ -804,6 +881,7 @@ export const Sidebar = React.memo(function Sidebar({
                       </div>
                     </div>
 
+                    <SmartSelectionBanner safetyRecommendation={safetyRecommendation} travelMode={travelMode} />
                     {/* Přehledný jednořádkový souhrn úseků */}
                     <div className="p-2.5 rounded-lg bg-slate-900/90 border border-blue-500/35 text-xs font-bold text-blue-100 leading-snug">
                       {transitRoute.summaryLine}
@@ -869,6 +947,8 @@ export const Sidebar = React.memo(function Sidebar({
                     onMetricHover={onMetricHover}
                     onRouteCalculated={onRouteCalculated}
                     onFocusFeature={handleFocusFeature}
+                    travelMode={travelMode}
+                    safetyRecommendation={travelMode !== 'transit' ? safetyRecommendation : null}
                   />
                 )}
                 {routeA && (
@@ -902,6 +982,8 @@ export const Sidebar = React.memo(function Sidebar({
                     onMetricHover={onMetricHover}
                     onRouteCalculated={onRouteCalculated}
                     onFocusFeature={handleFocusFeature}
+                    travelMode={travelMode}
+                    safetyRecommendation={travelMode !== 'transit' ? safetyRecommendation : null}
                   />
                 </div>
 

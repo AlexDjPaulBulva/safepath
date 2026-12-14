@@ -15,6 +15,10 @@ import {
   PAUSE_SAFE_ROUTING_FASTEST_ONLY
 } from '../lib/routing';
 import { calculateTransitRoute, TransitRouteResult } from '../lib/transitRouting';
+import {
+  evaluateAndRecommendTravelMode,
+  SmartSafetyRecommendation
+} from '../lib/routeEvaluator';
 import { getDistance } from '../lib/safety-engine';
 import { fetchOSMCameras, OSMSurveillanceFeature } from '../lib/osm-surveillance-harvester';
 import { reverseGeocode, getLocalStreetOrPlace } from '../lib/geocoding';
@@ -73,10 +77,12 @@ export function ParentDashboard({
   const [internalRoute, setInternalRoute] = useState<any>(null);
   const currentRouteData = propRouteData ?? propCurrentRouteData ?? propCurrentRoute ?? internalRoute;
   const currentRoute = currentRouteData;
+  const propOnRouteCalculatedRef = useRef(propOnRouteCalculated);
+  propOnRouteCalculatedRef.current = propOnRouteCalculated;
   const setCurrentRouteData = useCallback((route: any) => {
     setInternalRoute(route);
-    propOnRouteCalculated?.(route);
-  }, [propOnRouteCalculated]);
+    propOnRouteCalculatedRef.current?.(route);
+  }, []);
   const setCurrentRoute = setCurrentRouteData;
 
   const activeMode = useAppStore((state) => state.activeMode);
@@ -341,6 +347,7 @@ export function ParentDashboard({
   const [selectedRoute, setSelectedRoute] = useState<'A' | 'B' | 'C'>('A');
   const [travelMode, setTravelMode] = useState<'walk' | 'transit'>('transit');
   const [transitRoute, setTransitRoute] = useState<TransitRouteResult | null>(null);
+  const [safetyRecommendation, setSafetyRecommendation] = useState<SmartSafetyRecommendation | null>(null);
   const [safetyReveal, setSafetyReveal] = useState<SafetyReveal | null>(null);
   const [routeProximityPoint, setRouteProximityPoint] = useState<[number, number] | null>(null);
 
@@ -427,44 +434,128 @@ export function ParentDashboard({
   const routingAbortControllerRef = useRef<AbortController | null>(null);
   const startGeocodeAbortControllerRef = useRef<AbortController | null>(null);
   const endGeocodeAbortControllerRef = useRef<AbortController | null>(null);
+  const lastPairKeyRef = useRef<string>('');
+  const pairOverrideRef = useRef<{ pairKey: string; mode: 'walk' | 'transit' } | null>(null);
+  const computedPairCacheRef = useRef<{
+    pairKey: string;
+    requestId: number;
+    startPt: { lat: number; lng: number };
+    endPt: { lat: number; lng: number };
+    isChildMode: boolean;
+    walkData: { routeA: RouteResult; fastestRoute: RouteResult | null } | null;
+    transitData: TransitRouteResult | null;
+    recommendation: SmartSafetyRecommendation;
+  } | null>(null);
 
-  useEffect(() => {
-    // Okamžitě zrušíme předchozí rozjetý výpočet, aby stará data nepřepisovala nová
-    if (routingAbortControllerRef.current) {
-      routingAbortControllerRef.current.abort();
-      routingAbortControllerRef.current = null;
-    }
-
-    if (!startPoint || !endPoint) {
-      setRouteA(null);
+  const applySelectedModeDisplay = useCallback((
+    mode: 'walk' | 'transit',
+    requestId: number,
+    sPt: { lat: number; lng: number },
+    ePt: { lat: number; lng: number },
+    walkData: { routeA: RouteResult; fastestRoute: RouteResult | null } | null,
+    transitData: TransitRouteResult | null,
+    recommendation: SmartSafetyRecommendation | null,
+    isChildMode: boolean
+  ) => {
+    if (mode === 'transit' && transitData) {
+      setTransitRoute(transitData);
       setRouteB(null);
       setRouteC(null);
       setFastestRoute(null);
-      setTransitRoute(null);
-      setSafeStops([]);
-      setCurrentRoute(null);
-      setIsRoutingLoading(false);
-      setLoading(false);
+      setShowFastestRoute(false);
+
+      if (transitData.isShortWalkFaster && transitData.walkOnlyRoute) {
+        const rAWithMeta = {
+          ...transitData.walkOnlyRoute,
+          routeRequestId: requestId,
+          startPoint: { lat: sPt.lat, lng: sPt.lng },
+          endPoint: { lat: ePt.lat, lng: ePt.lng }
+        };
+        setRouteA(rAWithMeta as any);
+        setCurrentRoute({
+          ...rAWithMeta,
+          coordinates: transitData.walkOnlyRoute.geometry || [],
+          distance: transitData.walkOnlyRoute.distance,
+          duration: transitData.walkOnlyRoute.duration
+        });
+        setSafeStops([]);
+      } else {
+        const combinedGeom: [number, number][] = [
+          ...transitData.walk1Coords,
+          ...transitData.transitCoords,
+          ...transitData.walk2Coords
+        ];
+        const tEval = recommendation?.transitEval;
+        const transitRouteAsA: RouteResult = {
+          id: 'routeA',
+          name: `MHD (${transitData.lineLabel}) + pěšky`,
+          description: transitData.summaryLine,
+          distance: transitData.totalDistanceKm,
+          duration: transitData.totalMinutes,
+          cameraCoverage: transitData.totalCamerasOnStops > 0 ? 92 : 60,
+          darkSegments: 0,
+          riskPoints: tEval?.hazardsCount ?? 0,
+          aiAdvice: transitData.stopsCameraSummary,
+          totalDistance: Math.round(transitData.totalDistanceKm * 1000),
+          totalDuration: transitData.totalMinutes * 60,
+          geometry: combinedGeom,
+          segments: [
+            { coordinates: transitData.walk1Coords, distance: transitData.walk1Meters, duration: transitData.walk1Minutes * 60, safetyScore: tEval?.safetyScore ?? 95 },
+            { coordinates: transitData.transitCoords, distance: transitData.rideMeters, duration: transitData.rideMinutes * 60, safetyScore: 96 },
+            { coordinates: transitData.walk2Coords, distance: transitData.walk2Meters, duration: transitData.walk2Minutes * 60, safetyScore: tEval?.safetyScore ?? 95 }
+          ],
+          metrics: {
+            durationMinutes: transitData.totalMinutes,
+            cameraCoveragePercent: 90,
+            unlitSegmentsCount: 0,
+            uncontrolledCrossingsCount: 0,
+            mainRoadPercent: 40,
+            overallSafetyScore: tEval?.safetyScore ?? 95,
+            camerasNearbyCount: tEval?.camerasCount ?? transitData.totalCamerasOnStops,
+            hasSafeHaven: true,
+            parkIntersectionCount: 0,
+            riskSpotsCount: tEval?.hazardsCount ?? 0,
+            lightingCoveragePercent: tEval?.lightingPercent ?? 92,
+            collisionIntersectionsCount: tEval?.hazardsCount ?? 0
+          },
+          tags: ['[MHD + pěšky]', `[${transitData.lineLabel}]`],
+          snappedCrossings: [],
+          childSafetyValid: true,
+          lightingCoveragePercent: tEval?.lightingPercent ?? 92,
+          collisionIntersectionsCount: tEval?.hazardsCount ?? 0,
+          schoolZonePercent: 0
+        };
+        const rAWithMeta = {
+          ...transitRouteAsA,
+          routeRequestId: requestId,
+          startPoint: { lat: sPt.lat, lng: sPt.lng },
+          endPoint: { lat: ePt.lat, lng: ePt.lng }
+        };
+        setRouteA(rAWithMeta as any);
+        setCurrentRoute({
+          ...rAWithMeta,
+          coordinates: combinedGeom,
+          distance: transitData.totalDistanceKm,
+          duration: transitData.totalMinutes
+        });
+        setSafeStops([
+          { lat: transitData.boardStop.lat, lng: transitData.boardStop.lng, name: `Nástup: ${transitData.boardStop.name}` },
+          { lat: transitData.alightStop.lat, lng: transitData.alightStop.lng, name: `Výstup: ${transitData.alightStop.name}` }
+        ]);
+      }
+      setSelectedRoute('A');
       return;
     }
 
-    const currentRequestId = ++globalRequestIdRef.current;
-    const isChildMode = activeMode === 'child' || activeMode === 'parent' || activeProfiles.includes('child') || activeProfiles.includes('parent');
-
-    // Okamžitá kontrola lehké paměťové cache pro pěší trasu
-    const cached = travelMode === 'walk'
-      ? getCachedRoute(startPoint.lat, startPoint.lng, endPoint.lat, endPoint.lng, activeMode)
-      : null;
-    if (cached) {
+    if (walkData) {
       setTransitRoute(null);
-      setRoutingError(null);
-      const rA = cached.routeA;
-      const fR = cached.fastestRoute;
+      const rA = walkData.routeA;
+      const fR = walkData.fastestRoute;
       const rAWithMeta = {
         ...rA,
-        routeRequestId: currentRequestId,
-        startPoint: { lat: startPoint.lat, lng: startPoint.lng },
-        endPoint: { lat: endPoint.lat, lng: endPoint.lng }
+        routeRequestId: requestId,
+        startPoint: { lat: sPt.lat, lng: sPt.lng },
+        endPoint: { lat: ePt.lat, lng: ePt.lng }
       };
       setRouteA(rAWithMeta as any);
       const rACoords = Array.isArray(rA?.geometry)
@@ -489,16 +580,73 @@ export function ParentDashboard({
       }
       setSelectedRoute('A');
       setArgumentsText(generateParentArguments({ safeRoute: rA.metrics }, isChildMode));
+    }
+  }, [setCurrentRoute]);
+
+  const applySelectedModeDisplayRef = useRef(applySelectedModeDisplay);
+  applySelectedModeDisplayRef.current = applySelectedModeDisplay;
+  const activeProfilesKey = activeProfiles.join(',');
+
+  const handleChangeTravelMode = useCallback((nextMode: 'walk' | 'transit') => {
+    const pairKey = startCoordKey && endCoordKey ? `${startCoordKey}->${endCoordKey}` : '';
+    if (pairKey) {
+      pairOverrideRef.current = { pairKey, mode: nextMode };
+    }
+    setTravelMode(nextMode);
+
+    const cachedPair = computedPairCacheRef.current;
+    if (cachedPair && cachedPair.pairKey === pairKey) {
+      applySelectedModeDisplay(
+        nextMode,
+        cachedPair.requestId,
+        cachedPair.startPt,
+        cachedPair.endPt,
+        cachedPair.walkData,
+        cachedPair.transitData,
+        cachedPair.recommendation,
+        cachedPair.isChildMode
+      );
+    }
+  }, [startCoordKey, endCoordKey, applySelectedModeDisplay]);
+
+  useEffect(() => {
+    // Okamžitě zrušíme předchozí rozjetý výpočet, aby stará data nepřepisovala nová
+    if (routingAbortControllerRef.current) {
+      routingAbortControllerRef.current.abort();
+      routingAbortControllerRef.current = null;
+    }
+
+    if (!startPoint || !endPoint) {
+      lastPairKeyRef.current = '';
+      pairOverrideRef.current = null;
+      computedPairCacheRef.current = null;
+      setSafetyRecommendation(null);
+      setRouteA(null);
+      setRouteB(null);
+      setRouteC(null);
+      setFastestRoute(null);
+      setTransitRoute(null);
+      setSafeStops([]);
+      setCurrentRoute(null);
       setIsRoutingLoading(false);
       setLoading(false);
       return;
     }
 
+    const pairKey = `${startCoordKey}->${endCoordKey}`;
+    if (lastPairKeyRef.current !== pairKey) {
+      lastPairKeyRef.current = pairKey;
+      pairOverrideRef.current = null;
+    }
+
+    const currentRequestId = ++globalRequestIdRef.current;
+    const isChildMode = activeMode === 'child' || activeMode === 'parent' || activeProfiles.includes('child') || activeProfiles.includes('parent');
+
     const controller = new AbortController();
     routingAbortControllerRef.current = controller;
     setIsRoutingLoading(true);
 
-    // Výpočet spuštěn okamžitě bez umělého zpoždění
+    // Paralelní výpočet Pěšky i MHD + pěšky bez umělého zpoždění + Smart Safety Auto-Select
     (async () => {
       try {
         setRoutingError(null);
@@ -527,112 +675,24 @@ export function ParentDashboard({
           }))
         ];
 
-        if (travelMode === 'transit') {
-          const tRes = await calculateTransitRoute(
-            startPoint.lat,
-            startPoint.lng,
-            endPoint.lat,
-            endPoint.lng,
-            combinedSafetyNodes,
-            timeOfDay,
-            activeProfiles,
-            activeMode,
-            controller.signal
-          );
-          if (controller.signal.aborted || currentRequestId !== globalRequestIdRef.current) return;
+        const cachedWalk = getCachedRoute(startPoint.lat, startPoint.lng, endPoint.lat, endPoint.lng, activeMode);
+        const walkPromise = cachedWalk
+          ? Promise.resolve(cachedWalk)
+          : fetchOSRMRoute(
+              startPoint.lat, startPoint.lng,
+              endPoint.lat, endPoint.lng,
+              combinedSafetyNodes,
+              timeOfDay,
+              activeProfiles,
+              activeMode,
+              controller.signal
+            );
 
-          setTransitRoute(tRes);
-          setRouteB(null);
-          setRouteC(null);
-          setFastestRoute(null);
-          setShowFastestRoute(false);
-
-          if (tRes.isShortWalkFaster && tRes.walkOnlyRoute) {
-            const rAWithMeta = {
-              ...tRes.walkOnlyRoute,
-              routeRequestId: currentRequestId,
-              startPoint: { lat: startPoint.lat, lng: startPoint.lng },
-              endPoint: { lat: endPoint.lat, lng: endPoint.lng }
-            };
-            setRouteA(rAWithMeta as any);
-            setCurrentRoute({
-              ...rAWithMeta,
-              coordinates: tRes.walkOnlyRoute.geometry || [],
-              distance: tRes.walkOnlyRoute.distance,
-              duration: tRes.walkOnlyRoute.duration
-            });
-            setSafeStops([]);
-          } else {
-            const combinedGeom: [number, number][] = [
-              ...tRes.walk1Coords,
-              ...tRes.transitCoords,
-              ...tRes.walk2Coords
-            ];
-            const transitRouteAsA: RouteResult = {
-              id: 'routeA',
-              name: `MHD (${tRes.lineLabel}) + pěšky`,
-              description: tRes.summaryLine,
-              distance: tRes.totalDistanceKm,
-              duration: tRes.totalMinutes,
-              cameraCoverage: tRes.totalCamerasOnStops > 0 ? 92 : 60,
-              darkSegments: 0,
-              riskPoints: 0,
-              aiAdvice: tRes.stopsCameraSummary,
-              totalDistance: Math.round(tRes.totalDistanceKm * 1000),
-              totalDuration: tRes.totalMinutes * 60,
-              geometry: combinedGeom,
-              segments: [
-                { coordinates: tRes.walk1Coords, distance: tRes.walk1Meters, duration: tRes.walk1Minutes * 60, safetyScore: 95 },
-                { coordinates: tRes.transitCoords, distance: tRes.rideMeters, duration: tRes.rideMinutes * 60, safetyScore: 96 },
-                { coordinates: tRes.walk2Coords, distance: tRes.walk2Meters, duration: tRes.walk2Minutes * 60, safetyScore: 95 }
-              ],
-              metrics: {
-                durationMinutes: tRes.totalMinutes,
-                cameraCoveragePercent: 90,
-                unlitSegmentsCount: 0,
-                uncontrolledCrossingsCount: 0,
-                mainRoadPercent: 40,
-                overallSafetyScore: 95,
-                camerasNearbyCount: tRes.totalCamerasOnStops,
-                hasSafeHaven: true,
-                parkIntersectionCount: 0,
-                riskSpotsCount: 0,
-                lightingCoveragePercent: 92,
-                collisionIntersectionsCount: 0
-              },
-              tags: ['[MHD + pěšky]', `[${tRes.lineLabel}]`],
-              snappedCrossings: [],
-              childSafetyValid: true,
-              lightingCoveragePercent: 92,
-              collisionIntersectionsCount: 0,
-              schoolZonePercent: 0
-            };
-            const rAWithMeta = {
-              ...transitRouteAsA,
-              routeRequestId: currentRequestId,
-              startPoint: { lat: startPoint.lat, lng: startPoint.lng },
-              endPoint: { lat: endPoint.lat, lng: endPoint.lng }
-            };
-            setRouteA(rAWithMeta as any);
-            setCurrentRoute({
-              ...rAWithMeta,
-              coordinates: combinedGeom,
-              distance: tRes.totalDistanceKm,
-              duration: tRes.totalMinutes
-            });
-            setSafeStops([
-              { lat: tRes.boardStop.lat, lng: tRes.boardStop.lng, name: `Nástup: ${tRes.boardStop.name}` },
-              { lat: tRes.alightStop.lat, lng: tRes.alightStop.lng, name: `Výstup: ${tRes.alightStop.name}` }
-            ]);
-          }
-          setSelectedRoute('A');
-          return;
-        }
-
-        setTransitRoute(null);
-        const { routeA: rA, fastestRoute: fR } = await fetchOSRMRoute(
-          startPoint.lat, startPoint.lng,
-          endPoint.lat, endPoint.lng,
+        const transitPromise = calculateTransitRoute(
+          startPoint.lat,
+          startPoint.lng,
+          endPoint.lat,
+          endPoint.lng,
           combinedSafetyNodes,
           timeOfDay,
           activeProfiles,
@@ -640,36 +700,98 @@ export function ParentDashboard({
           controller.signal
         );
 
-        if (controller.signal.aborted || currentRequestId !== globalRequestIdRef.current) return;
-        const rAWithMeta = {
-          ...rA,
-          routeRequestId: currentRequestId,
-          startPoint: { lat: startPoint.lat, lng: startPoint.lng },
-          endPoint: { lat: endPoint.lat, lng: endPoint.lng }
-        };
-        setRouteA(rAWithMeta as any);
-        const rACoords = Array.isArray(rA?.geometry)
-          ? rA.geometry
-          : (typeof rA?.geometry === 'string' ? polyline.decode(rA.geometry).map(([lat, lng]) => [lat, lng]) : []);
-        setCurrentRoute({
-          ...rAWithMeta,
-          coordinates: rACoords,
-          distance: rA?.distance,
-          duration: rA?.duration
-        });
-        if (rA?.infoPoints && rA.infoPoints.length > 0) {
-          setSafeStops(rA.infoPoints.map(p => ({ lat: p.lat, lng: p.lng, name: p.name })));
+        const [walkSettled, transitSettled] = await Promise.allSettled([walkPromise, transitPromise]);
+
+        if (controller.signal.aborted || currentRequestId !== globalRequestIdRef.current) {
+          return;
+        }
+
+        const walkData = walkSettled.status === 'fulfilled'
+          ? { routeA: walkSettled.value.routeA, fastestRoute: walkSettled.value.fastestRoute }
+          : null;
+        const transitData = transitSettled.status === 'fulfilled'
+          ? transitSettled.value
+          : null;
+
+        if (!walkData && !transitData) {
+          const firstReason = walkSettled.status === 'rejected'
+            ? walkSettled.reason
+            : (transitSettled.status === 'rejected' ? transitSettled.reason : null);
+          throw firstReason || new Error('Nepodařilo se vypočítat pěší ani MHD trasu.');
+        }
+
+        let recommendation: SmartSafetyRecommendation;
+        if (walkData && transitData) {
+          recommendation = evaluateAndRecommendTravelMode({
+            walkRoute: walkData.routeA,
+            transitRoute: transitData,
+            osmCameras: safetyDataRef.current.osmCameras,
+            timeOfDay,
+            isChildMode
+          });
+        } else if (walkData) {
+          const rA = walkData.routeA;
+          const fallbackEval = {
+            hazardsCount: rA.metrics?.collisionIntersectionsCount || 0,
+            lightingPercent: rA.metrics?.lightingCoveragePercent || 90,
+            camerasCount: rA.metrics?.camerasNearbyCount || 0,
+            walkingMinutes: rA.duration,
+            totalMinutes: rA.duration,
+            distanceMeters: Math.round(rA.totalDistance || rA.distance * 1000),
+            safetyScore: rA.metrics?.overallSafetyScore || 85
+          };
+          recommendation = {
+            recommendedMode: 'walk',
+            reason: 'Automaticky vybráno Pěšky: dostupná bezpečná pěší trasa.',
+            walkEval: fallbackEval,
+            transitEval: fallbackEval
+          };
         } else {
-          setSafeStops([]);
+          const t = transitData!;
+          const fallbackEval = {
+            hazardsCount: 0,
+            lightingPercent: 92,
+            camerasCount: t.totalCamerasOnStops,
+            walkingMinutes: t.walk1Minutes + t.walk2Minutes,
+            totalMinutes: t.totalMinutes,
+            distanceMeters: Math.round(t.totalDistanceKm * 1000),
+            safetyScore: 90
+          };
+          recommendation = {
+            recommendedMode: 'transit',
+            reason: 'Automaticky vybráno MHD: bezpečná kombinovaná trasa.',
+            walkEval: fallbackEval,
+            transitEval: fallbackEval
+          };
         }
-        setRouteB(null);
-        setRouteC(null);
-        setFastestRoute(fR || null);
-        if (isSafeRouteIdenticalToFastest(rA || null, fR || null)) {
-          setShowFastestRoute(false);
-        }
-        setSelectedRoute('A');
-        setArgumentsText(generateParentArguments({ safeRoute: rA.metrics }, isChildMode));
+
+        computedPairCacheRef.current = {
+          pairKey,
+          requestId: currentRequestId,
+          startPt: { lat: startPoint.lat, lng: startPoint.lng },
+          endPt: { lat: endPoint.lat, lng: endPoint.lng },
+          isChildMode,
+          walkData,
+          transitData,
+          recommendation
+        };
+        setSafetyRecommendation(recommendation);
+
+        const targetMode = pairOverrideRef.current?.pairKey === pairKey
+          ? pairOverrideRef.current.mode
+          : recommendation.recommendedMode;
+
+        setTravelMode(targetMode);
+        applySelectedModeDisplayRef.current(
+          targetMode,
+          currentRequestId,
+          { lat: startPoint.lat, lng: startPoint.lng },
+          { lat: endPoint.lat, lng: endPoint.lng },
+          walkData,
+          transitData,
+          recommendation,
+          isChildMode
+        );
       } catch (err: any) {
         if (currentRequestId !== globalRequestIdRef.current) {
           return;
@@ -698,7 +820,7 @@ export function ParentDashboard({
         setLoading(false);
       }
     };
-  }, [startCoordKey, endCoordKey, timeOfDay, activeMode, activeProfiles, travelMode]);
+  }, [startCoordKey, endCoordKey, timeOfDay, activeMode, activeProfilesKey]);
 
   // Generování argumentace AI pro doporučenou bezpečnou trasu
   useEffect(() => {
@@ -1221,8 +1343,9 @@ export function ParentDashboard({
           showFastestRoute={effectiveShowFastestRoute}
           onToggleFastestRoute={handleToggleFastestRoute}
           travelMode={travelMode}
-          onChangeTravelMode={setTravelMode}
+          onChangeTravelMode={handleChangeTravelMode}
           transitRoute={travelMode === 'transit' ? transitRoute : null}
+          safetyRecommendation={safetyRecommendation}
           argumentsText={argumentsText}
           layers={layers}
           onToggleLayer={toggleLayer}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './AuthModal';
 import { ParentDashboard } from './ParentDashboard';
 import { ChildCompanion } from './ChildCompanion';
@@ -31,10 +31,13 @@ export default function SafePathApp({
   const [internalRoute, setInternalRoute] = useState<any>(null);
   const currentRouteData = propRouteData ?? propCurrentRouteData ?? propCurrentRoute ?? internalRoute;
   const currentRoute = currentRouteData;
-  const handleRouteCalculated = (route: any) => {
+  const propOnRouteCalculatedRef = useRef(propOnRouteCalculated);
+  propOnRouteCalculatedRef.current = propOnRouteCalculated;
+
+  const handleRouteCalculated = useCallback((route: any) => {
     setInternalRoute(route);
-    propOnRouteCalculated?.(route);
-  };
+    propOnRouteCalculatedRef.current?.(route);
+  }, []);
 
   const [appMode, setAppMode] = useState<AppMode>('login');
   const [initialProfiles, setInitialProfiles] = useState<string[]>(['parent']);
