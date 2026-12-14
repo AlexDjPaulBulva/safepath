@@ -120,10 +120,10 @@ export function SafeHavenButton({
         </div>
         <div className="flex flex-col text-left">
           <span className="text-xs max-sm:text-[10px] uppercase tracking-wider font-black text-rose-100 leading-tight">
-            {activeHaven ? 'Ukončit nouzi' : 'Nouzový úkryt'}
+            {activeHaven ? 'UKONČIT NOUZI' : 'Nouzový úkryt'}
           </span>
           <span className="text-sm max-sm:text-xs font-extrabold text-white leading-tight whitespace-nowrap">
-            {isSearching ? 'Hledám...' : activeHaven ? 'Zrušit navigaci' : 'SAFE HAVEN (SOS)'}
+            {isSearching ? 'Hledám...' : activeHaven ? 'Obnovit trasu' : 'SAFE HAVEN (SOS)'}
           </span>
         </div>
       </motion.button>
@@ -187,9 +187,9 @@ export function SafeHavenBanner({
           type="button"
           onClick={onCancel}
           className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-600 transition-colors shrink-0 active:scale-95 min-h-[36px]"
-          aria-label="Zavřít nouzový režim"
+          aria-label="Ukončit nouzi"
         >
-          ✕ Zavřít
+          ✕ Ukončit nouzi
         </button>
       </div>
 

@@ -22,7 +22,13 @@ export function isVerified247Haven(haven: SafeHavenPOI): boolean {
       'vinohrady',
       'fnkv',
       'karlovo nám',
-      'bulovk'
+      'bulovk',
+      'na františku',
+      'ludmil',
+      'belgická',
+      'dukelských hrdinů',
+      'vítězné nám',
+      'plaňanská'
     ];
     const text = `${haven.name} ${haven.address} ${haven.id}`.toLowerCase();
     return haven.is247 && verifiedKeywords.some(kw => text.includes(kw));
@@ -35,6 +41,11 @@ export function isVerified247Haven(haven: SafeHavenPOI): boolean {
 
   // 3. Nonstop čerpací stanice s nepřetržitou obsluhou
   if (haven.type === 'fuel') {
+    return haven.is247;
+  }
+
+  // 4. Nonstop recepce nemocnic, velkých hotelů a hlídaných hal s trvalou ostrahou
+  if (haven.type === 'reception') {
     return haven.is247;
   }
 
@@ -91,6 +102,9 @@ export function getSafeHavenBadge(haven: SafeHavenPOI, hour?: number): string {
         return 'Vestibul metra (ZAVŘENO)';
       }
       return 'Střežený vestibul metra (05:00–00:00)';
+
+    case 'reception':
+      return 'Nonstop recepce / dohled (24/7)';
 
     default:
       return 'Bezpečný záchytný bod';

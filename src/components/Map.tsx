@@ -216,10 +216,18 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     transitRoute?: TransitRouteResult | null;
     startPoint?: { lat: number; lng: number } | null;
     endPoint?: { lat: number; lng: number } | null;
+    isSosActive?: boolean;
   }>({});
 
   const syncRouteLayersOnMap = useCallback((map: maplibregl.Map, isPending: boolean = false) => {
     const tOverlay = transitOverlayRef.current;
+    // Během aktivního SOS nouzového režimu skrýt původní zelenou/modrou trasu a ponechat výhradně červenou SOS trasu
+    if (tOverlay.isSosActive) {
+      clearTransitRouteOverlay(map);
+      renderRoute(map, [], false);
+      return;
+    }
+
     const tRoute = tOverlay.transitRoute;
     const isTransitActive = Boolean(
       tOverlay.travelMode === 'transit' &&
@@ -545,7 +553,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     }
 
     const rawFastestCoords = getRouteCoordinates(props.fastestRoute);
-    const normalizedFastestCoords = (props.showFastestRoute && rawFastestCoords.length >= 2)
+    const normalizedFastestCoords = (!props.isSosActive && props.showFastestRoute && rawFastestCoords.length >= 2)
       ? normalizeToLngLat(rawFastestCoords)
       : [];
 
@@ -962,11 +970,22 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     props.transitRoute.transitCoords.length >= 2
   );
 
+  const normalizedSosCoords = useMemo(
+    () => normalizeRouteCoords(props.sosRouteCoords || []),
+    [props.sosRouteCoords]
+  );
+
+  sosOverlayRef.current = {
+    coords: normalizedSosCoords,
+    haven: props.sosTargetHaven || null
+  };
+
   transitOverlayRef.current = {
     travelMode: props.travelMode,
     transitRoute: props.transitRoute,
     startPoint: props.startPoint,
-    endPoint: props.endPoint
+    endPoint: props.endPoint,
+    isSosActive: Boolean(props.isSosActive)
   };
 
   useLayoutEffect(() => {
@@ -975,10 +994,14 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     if (!map) return;
 
     syncRouteLayersOnMap(map, isRoutePending);
-  }, [validCoords, isRoutePending, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng, syncRouteLayersOnMap]);
+  }, [validCoords, isRoutePending, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng, props.isSosActive, syncRouteLayersOnMap]);
 
   // Chytré automatické přizpůsobení pohledu na každou novou trasu (~60–75 % viditelné plochy mapy)
   useEffect(() => {
+    if (props.isSosActive) {
+      lastFittedRouteIdRef.current = null;
+      return;
+    }
     const map = mapRef.current;
     if (!map || !isMapLoaded || !validCoords || validCoords.length < 2) {
       if (!validCoords || validCoords.length < 2) {
@@ -1045,27 +1068,26 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       maxZoom: 16.5,
       duration: 550
     });
-  }, [validCoords, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint, props.endPoint]);
+  }, [validCoords, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint, props.endPoint, props.isSosActive]);
 
   // Vykreslení a zarámování nouzové SOS trasy do nejbližšího Safe Havenu
   useEffect(() => {
-    const normalizedSos = normalizeRouteCoords(props.sosRouteCoords || []);
-    sosOverlayRef.current = { coords: normalizedSos, haven: props.sosTargetHaven || null };
+    sosOverlayRef.current = { coords: normalizedSosCoords, haven: props.sosTargetHaven || null };
     const map = mapRef.current;
     if (!map || !isMapLoaded) return;
 
-    if (normalizedSos.length >= 2) {
+    if (props.isSosActive && normalizedSosCoords.length >= 2) {
       const targetPt = props.sosTargetHaven
         ? {
             lng: props.sosTargetHaven.coords[1],
             lat: props.sosTargetHaven.coords[0],
-            label: props.sosTargetHaven.name
+            label: `ÚKRYT: ${props.sosTargetHaven.name}`
           }
         : null;
-      renderSosRouteOverlay(map, normalizedSos, targetPt);
+      renderSosRouteOverlay(map, normalizedSosCoords, targetPt);
 
       const bounds = new maplibregl.LngLatBounds();
-      normalizedSos.forEach((c) => bounds.extend(c));
+      normalizedSosCoords.forEach((c) => bounds.extend(c));
       if (targetPt) bounds.extend([targetPt.lng, targetPt.lat]);
       const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
       const mobileBottom = typeof window !== 'undefined' && !isDesktop
@@ -1075,13 +1097,14 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         padding: isDesktop
           ? { top: 120, bottom: 130, left: 80, right: 110 }
           : { top: 150, bottom: mobileBottom, left: 48, right: 56 },
-        maxZoom: 16.5,
+        maxZoom: 16.8,
         duration: 500
       });
     } else {
+      lastFittedRouteIdRef.current = null;
       clearSosRouteOverlay(map);
     }
-  }, [props.sosRouteCoords, props.sosTargetHaven, props.isChildView, isMapLoaded]);
+  }, [props.isSosActive, normalizedSosCoords, props.sosTargetHaven, props.isChildView, isMapLoaded]);
 
   // Synchronizace viditelnosti vrstvy červených vykřičníků (incidenty a kolizní místa)
   useEffect(() => {
@@ -1095,7 +1118,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     const map = mapRef.current;
     if (!map) return;
     drawFastestRoute(map);
-  }, [props.showFastestRoute, props.fastestRoute, isMapLoaded]);
+  }, [props.showFastestRoute, props.fastestRoute, props.isSosActive, isMapLoaded]);
 
   // 3. Plynulé vycentrování mapy na pokyn uživatele (GPS recenter / center prop)
   const lastRecenterRef = useRef<number>(0);
@@ -1173,8 +1196,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       startMarkerRef.current = null;
     }
 
-    // Cíl
-    if (props.endPoint) {
+    // Cíl (během aktivního SOS režimu původní CÍL dočasně skryjeme, aby nebyl matoucí vedle Safe Havenu)
+    if (props.endPoint && !props.isSosActive) {
       const markerLng = props.endPoint.lng;
       const markerLat = props.endPoint.lat;
 
@@ -1193,7 +1216,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       endMarkerRef.current.remove();
       endMarkerRef.current = null;
     }
-  }, [props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng, isMapLoaded]);
+  }, [props.startPoint?.lat, props.startPoint?.lng, props.endPoint?.lat, props.endPoint?.lng, props.isSosActive, isMapLoaded]);
 
   // 7. Vykreslení bezpečnostních odznaků podél trasy čistě v GPU GeoJSON vrstvě (bez HTML DOM markerů)
   useEffect(() => {
@@ -1201,18 +1224,20 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     corridorGeoFeaturesRef.current = [];
     const map = mapRef.current;
 
-    if (!validCoords || validCoords.length < 2) {
+    if (props.isSosActive || !validCoords || validCoords.length < 2) {
       routeSafeHavensRef.current = [];
       if (map && map.getStyle()) {
         updateCorridorPointsLayer(map, []);
         updateRouteSafeHavensLayer(map, []);
       }
-      setActiveSafetyStats({
-        camerasCount: 0,
-        crossingsCount: 0,
-        hazardsCount: 0,
-        havensCount: 0
-      });
+      if (!props.isSosActive) {
+        setActiveSafetyStats({
+          camerasCount: 0,
+          crossingsCount: 0,
+          hazardsCount: 0,
+          havensCount: 0
+        });
+      }
       return;
     }
 
@@ -1495,6 +1520,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     props.osmCameras,
     props.safetyNodes,
     props.safeHavens,
+    props.isSosActive,
     isMapLoaded,
     setActiveSafetyStats
   ]);

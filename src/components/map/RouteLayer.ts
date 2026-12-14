@@ -15,6 +15,7 @@ export const SOS_ROUTE_CASING_LAYER_ID = 'sos-emergency-route-casing';
 export const SOS_ROUTE_CORE_LAYER_ID = 'sos-emergency-route-core';
 export const SOS_TARGET_POINT_SOURCE_ID = 'sos-target-point-source';
 export const SOS_TARGET_POINT_LAYER_ID = 'sos-target-point-layer';
+export const SOS_TARGET_LABEL_LAYER_ID = 'sos-target-label-layer';
 
 export const OFFICIAL_METRO_COLORS = {
   A: '#00A562',
@@ -161,7 +162,8 @@ const ROUTE_LAYER_Z_ORDER = [
   TRANSIT_STOPS_LABEL_LAYER_ID,
   SOS_ROUTE_CASING_LAYER_ID,
   SOS_ROUTE_CORE_LAYER_ID,
-  SOS_TARGET_POINT_LAYER_ID
+  SOS_TARGET_POINT_LAYER_ID,
+  SOS_TARGET_LABEL_LAYER_ID
 ];
 
 function ensureRouteLayerOrder(map: maplibregl.Map): void {
@@ -216,7 +218,8 @@ export function ensureRouteVisibilityAndIcons(map?: maplibregl.Map | null): void
       TRANSIT_STOPS_LABEL_LAYER_ID,
       SOS_ROUTE_CASING_LAYER_ID,
       SOS_ROUTE_CORE_LAYER_ID,
-      SOS_TARGET_POINT_LAYER_ID
+      SOS_TARGET_POINT_LAYER_ID,
+      SOS_TARGET_LABEL_LAYER_ID
     ];
     let repaired = false;
     for (const layerId of layersToEnsure) {
@@ -961,10 +964,32 @@ export function renderSosRouteOverlay(
         type: 'circle',
         source: SOS_TARGET_POINT_SOURCE_ID,
         paint: {
-          'circle-radius': 9,
+          'circle-radius': 10,
           'circle-color': '#ef4444',
-          'circle-stroke-width': 3,
+          'circle-stroke-width': 3.5,
           'circle-stroke-color': '#ffffff'
+        }
+      });
+    }
+
+    if (!map.getLayer(SOS_TARGET_LABEL_LAYER_ID)) {
+      map.addLayer({
+        id: SOS_TARGET_LABEL_LAYER_ID,
+        type: 'symbol',
+        source: SOS_TARGET_POINT_SOURCE_ID,
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 12,
+          'text-offset': [0, -1.6],
+          'text-anchor': 'bottom',
+          'text-allow-overlap': true,
+          'text-ignore-placement': true
+        },
+        paint: {
+          'text-color': '#991b1b',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 2.5
         }
       });
     }
