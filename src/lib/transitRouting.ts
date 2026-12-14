@@ -2,6 +2,7 @@ import { LINE_STOP_SEQUENCES, PRAGUE_TRANSIT_STOPS, PragueTransitStop } from '..
 import { getDistance } from './safety-engine';
 import { SafetyFeature } from './opendata';
 import { fetchOSRMRoute, RouteResult } from './routing';
+import { findTramRailGeometry } from './tramRailRouting';
 
 export interface TransitRouteResult {
   isShortWalkFaster: boolean;
@@ -53,40 +54,48 @@ function getPreferredLineAndColor(sharedLines: string[], boardStop: PragueTransi
   lineLabel: string;
   lineColor: string;
   isMetro: boolean;
+  isBus: boolean;
 } {
   const metroLine = sharedLines.find((l): l is 'A' | 'B' | 'C' => l === 'A' || l === 'B' || l === 'C');
   if (metroLine) {
     return {
       lineLabel: `Metro ${metroLine}`,
       lineColor: METRO_OFFICIAL_COLORS[metroLine],
-      isMetro: true
+      isMetro: true,
+      isBus: false
     };
   }
 
   if (sharedLines.length > 0) {
+    const firstTram = sharedLines.find((l) => /^\d{1,2}$/.test(l) && Number(l) < 100);
+    const allBuses = sharedLines.every((l) => /^\d{3,}$/.test(l));
     const shown = sharedLines.slice(0, 2).join(' / ');
-    const prefix = boardStop.type === 'bus' && alightStop.type === 'bus' ? 'Bus' : 'Tram';
+    const isBus = allBuses || (boardStop.type === 'bus' && alightStop.type === 'bus' && !firstTram);
     return {
-      lineLabel: `${prefix} ${shown}`,
+      lineLabel: `${isBus ? 'Bus' : 'Tram'} ${shown}`,
       lineColor: TRANSIT_LINE_BLUE,
-      isMetro: false
+      isMetro: false,
+      isBus
     };
   }
 
-  if (boardStop.type === 'metro' || alightStop.type === 'metro') {
+  if (boardStop.type === 'metro' && alightStop.type === 'metro') {
     const anyMetroLine = boardStop.lines.find((l): l is 'A' | 'B' | 'C' => l === 'A' || l === 'B' || l === 'C')
       || alightStop.lines.find((l): l is 'A' | 'B' | 'C' => l === 'A' || l === 'B' || l === 'C');
     return {
       lineLabel: anyMetroLine ? `Metro ${anyMetroLine}` : 'Metro / přestup MHD',
       lineColor: anyMetroLine ? METRO_OFFICIAL_COLORS[anyMetroLine] : TRANSIT_LINE_BLUE,
-      isMetro: true
+      isMetro: true,
+      isBus: false
     };
   }
 
+  const isBusOnly = boardStop.type === 'bus' || alightStop.type === 'bus';
   return {
-    lineLabel: 'Tramvaj / Bus MHD',
+    lineLabel: isBusOnly ? 'Autobus MHD' : 'Tramvaj / Bus MHD',
     lineColor: TRANSIT_LINE_BLUE,
-    isMetro: false
+    isMetro: false,
+    isBus: isBusOnly
   };
 }
 
@@ -766,14 +775,26 @@ export async function calculateTransitRoute(
   }
 
   const { boardStop, alightStop, sharedLines } = selectedPair;
-  const { lineLabel, lineColor, isMetro } = getPreferredLineAndColor(sharedLines, boardStop, alightStop);
+  const { lineLabel, lineColor, isMetro, isBus } = getPreferredLineAndColor(sharedLines, boardStop, alightStop);
   const transitWaypoints = buildTransitCorridorWaypoints(boardStop, alightStop, sharedLines);
 
-  // Paralelní výpočet obou pěších úseků; Metro (A/B/C) používá plynulou podzemní linii stanic bez uličního OSRM,
-  // povrchová MHD (Tramvaj/Bus) využívá hustou uliční geometrii OSRM bez smyček u zastávek.
-  const transitPromise = isMetro
-    ? Promise.resolve(buildSmoothMetroTrackGeometry(transitWaypoints))
-    : fetchTransitStreetGeometry(transitWaypoints, signal);
+  // Paralelní výpočet obou pěších úseků a geometrie MHD:
+  // 1) Metro (A/B/C): plynulá podzemní křivka přes stanice v oficiálních barvách
+  // 2) Tramvaj: přesný výřez z předpřipravené OSM sítě tramvajových tratí (`railway=tram`), nikdy po chodnících
+  // 3) Autobus / fallback: uliční geometrie přes OSRM
+  const transitPromise = (async (): Promise<[number, number][]> => {
+    if (isMetro) {
+      return buildSmoothMetroTrackGeometry(transitWaypoints);
+    }
+    if (!isBus) {
+      const railGeometry = findTramRailGeometry(transitWaypoints);
+      if (railGeometry && railGeometry.length >= 2) {
+        return railGeometry;
+      }
+      console.warn('[SafePath Tram] Pro úsek se nepodařilo nalézt spojitou kolejovou trasu v OSM síti, zkouším uliční OSRM:', lineLabel);
+    }
+    return fetchTransitStreetGeometry(transitWaypoints, signal);
+  })();
 
   const [walk1Res, transitCoords, walk2Res] = await Promise.all([
     fetchOSRMRoute(startLat, startLng, boardStop.lat, boardStop.lng, safetyNodes, timeOfDay, profiles, activeMode, signal),
