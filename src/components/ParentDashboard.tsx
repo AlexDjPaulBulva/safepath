@@ -17,8 +17,11 @@ import {
 import { calculateTransitRoute, TransitRouteResult } from '../lib/transitRouting';
 import {
   evaluateAndRecommendTravelMode,
+  isPragueAfterDark,
   SmartSafetyRecommendation
 } from '../lib/routeEvaluator';
+import { computeEmergencySosRoute, ActiveSosRouteState } from '../lib/sosRouting';
+import { ChildRouteUrlParams } from '../lib/childNavigation';
 import { getDistance } from '../lib/safety-engine';
 import { fetchOSMCameras, OSMSurveillanceFeature } from '../lib/osm-surveillance-harvester';
 import { reverseGeocode, getLocalStreetOrPlace } from '../lib/geocoding';
@@ -63,7 +66,9 @@ export function ParentDashboard({
   routeData: propRouteData,
   currentRouteData: propCurrentRouteData,
   currentRoute: propCurrentRoute,
-  onRouteCalculated: propOnRouteCalculated
+  onRouteCalculated: propOnRouteCalculated,
+  initialChildSeed,
+  onOpenChildPreview
 }: { 
   isPublic?: boolean; 
   onLoginClick?: () => void; 
@@ -73,6 +78,8 @@ export function ParentDashboard({
   currentRouteData?: any;
   currentRoute?: any;
   onRouteCalculated?: (route: any) => void;
+  initialChildSeed?: ChildRouteUrlParams | null;
+  onOpenChildPreview?: (shareUrl: string) => void;
 }) {
   const [internalRoute, setInternalRoute] = useState<any>(null);
   const currentRouteData = propRouteData ?? propCurrentRouteData ?? propCurrentRoute ?? internalRoute;
@@ -143,18 +150,39 @@ export function ParentDashboard({
   const [isRoutingLoading, setIsRoutingLoading] = useState(false);
   const [routingError, setRoutingError] = useState<string | null>(null);
 
-  // Nové stavy pro V2
+  // Nové stavy pro V2 a automatický noční bezpečnostní režim
   const [timeOfDay, setTimeOfDay] = useState<number>(new Date().getHours()); // Default na aktuální čas
+  const [isAutoAfterDark, setIsAutoAfterDark] = useState<boolean>(() => isPragueAfterDark());
+  const [nightModeSetting, setNightModeSetting] = useState<'auto' | 'night' | 'day'>('auto');
+  const isNightMode = nightModeSetting === 'night'
+    ? true
+    : (nightModeSetting === 'day' ? false : isAutoAfterDark);
+
+  const handleToggleNightMode = useCallback(() => {
+    setNightModeSetting((prev) => {
+      const currentlyNight = prev === 'night' ? true : (prev === 'day' ? false : isPragueAfterDark());
+      return currentlyNight ? 'day' : 'night';
+    });
+  }, []);
   
   useEffect(() => {
     const interval = setInterval(() => {
       setTimeOfDay(new Date().getHours());
+      setIsAutoAfterDark(isPragueAfterDark());
     }, 60000); // Kontrola každou minutu
     return () => clearInterval(interval);
   }, []);
 
-  const [startPoint, setStartPoint] = useState<{lat: number, lng: number, name: string} | null>(null);
-  const [endPoint, setEndPoint] = useState<{lat: number, lng: number, name: string} | null>(null);
+  const [startPoint, setStartPoint] = useState<{lat: number, lng: number, name: string} | null>(() =>
+    initialChildSeed
+      ? { lat: initialChildSeed.fromLat, lng: initialChildSeed.fromLng, name: initialChildSeed.fromName || `${initialChildSeed.fromLat.toFixed(4)}, ${initialChildSeed.fromLng.toFixed(4)}` }
+      : null
+  );
+  const [endPoint, setEndPoint] = useState<{lat: number, lng: number, name: string} | null>(() =>
+    initialChildSeed
+      ? { lat: initialChildSeed.toLat, lng: initialChildSeed.toLng, name: initialChildSeed.toName || `${initialChildSeed.toLat.toFixed(4)}, ${initialChildSeed.toLng.toFixed(4)}` }
+      : null
+  );
   const [mapCenter, setMapCenter] = useState<[number, number] | null>(null);
   
   // Živé GPS sledování polohy uživatele (Google Maps styl)
@@ -727,7 +755,8 @@ export function ParentDashboard({
             transitRoute: transitData,
             osmCameras: safetyDataRef.current.osmCameras,
             timeOfDay,
-            isChildMode
+            isChildMode,
+            isNightMode
           });
         } else if (walkData) {
           const rA = walkData.routeA;
@@ -743,6 +772,7 @@ export function ParentDashboard({
           recommendation = {
             recommendedMode: 'walk',
             reason: 'Automaticky vybráno Pěšky: dostupná bezpečná pěší trasa.',
+            isNightMode,
             walkEval: fallbackEval,
             transitEval: fallbackEval
           };
@@ -759,7 +789,10 @@ export function ParentDashboard({
           };
           recommendation = {
             recommendedMode: 'transit',
-            reason: 'Automaticky vybráno MHD: bezpečná kombinovaná trasa.',
+            reason: isNightMode
+              ? 'Automaticky vybráno MHD (noční režim): bezpečná kombinovaná trasa.'
+              : 'Automaticky vybráno MHD: bezpečná kombinovaná trasa.',
+            isNightMode,
             walkEval: fallbackEval,
             transitEval: fallbackEval
           };
@@ -820,7 +853,7 @@ export function ParentDashboard({
         setLoading(false);
       }
     };
-  }, [startCoordKey, endCoordKey, timeOfDay, activeMode, activeProfilesKey]);
+  }, [startCoordKey, endCoordKey, timeOfDay, activeMode, activeProfilesKey, isNightMode]);
 
   // Generování argumentace AI pro doporučenou bezpečnou trasu
   useEffect(() => {
@@ -861,25 +894,62 @@ export function ParentDashboard({
 
   const [childDeviation, setChildDeviation] = useState<{lat: number, lng: number} | null>(null);
   const [deviationTimer, setDeviationTimer] = useState<number>(0);
-  const [activeSafeHaven, setActiveSafeHaven] = useState<{ haven: SafeHavenPOI; distance: number } | null>(null);
+  const [activeSafeHaven, setActiveSafeHaven] = useState<ActiveSosRouteState | null>(null);
+  const sosAbortRef = useRef<AbortController | null>(null);
 
-  const handleNavigateToHaven = (haven: SafeHavenPOI, distanceMeters: number) => {
-    setActiveSafeHaven({ haven, distance: distanceMeters });
-    if (!startPoint) {
-      setStartPoint({ lat: 50.0755, lng: 14.4378, name: 'Výchozí poloha (Praha 2)' });
-      setMapCenter([50.0755, 14.4378]);
+  const handleNavigateToHaven = useCallback((haven: SafeHavenPOI, distanceMeters: number) => {
+    if (sosAbortRef.current) {
+      sosAbortRef.current.abort();
     }
-    setEndPoint({
-      lat: haven.coords[0],
-      lng: haven.coords[1],
-      name: `${haven.name} (${haven.address})`
-    });
-    setSelectedRoute('A');
-  };
+    const abortCtrl = new AbortController();
+    sosAbortRef.current = abortCtrl;
 
-  const handleCancelHaven = () => {
+    // Priorita výchozí polohy pro SOS: živá GPS -> zadaný START -> střed Prahy
+    const origin = userLocationRef.current
+      ? { lat: userLocationRef.current.lat, lng: userLocationRef.current.lng }
+      : startPointRef.current
+        ? { lat: startPointRef.current.lat, lng: startPointRef.current.lng }
+        : { lat: 50.0755, lng: 14.4378 };
+
+    setActiveSafeHaven({
+      haven,
+      distanceMeters: distanceMeters,
+      durationMinutes: Math.max(1, Math.ceil(distanceMeters / 75)),
+      coordinates: [[origin.lat, origin.lng], [haven.coords[0], haven.coords[1]]],
+      isCalculating: true
+    });
+
+    computeEmergencySosRoute({
+      originLat: origin.lat,
+      originLng: origin.lng,
+      haven,
+      safetyNodes: safetyDataRef.current.safetyNodes,
+      timeOfDay,
+      signal: abortCtrl.signal
+    })
+      .then((res) => {
+        if (abortCtrl.signal.aborted) return;
+        setActiveSafeHaven({
+          haven,
+          distanceMeters: res.distanceMeters,
+          durationMinutes: res.durationMinutes,
+          coordinates: res.coordinates,
+          isCalculating: false
+        });
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || abortCtrl.signal.aborted) return;
+        setActiveSafeHaven((prev) => (prev ? { ...prev, isCalculating: false } : null));
+      });
+  }, [timeOfDay]);
+
+  const handleCancelHaven = useCallback(() => {
+    if (sosAbortRef.current) {
+      sosAbortRef.current.abort();
+      sosAbortRef.current = null;
+    }
     setActiveSafeHaven(null);
-  };
+  }, []);
 
   const simulatedLocation = React.useMemo(() => {
     if (childDeviation) return childDeviation;
@@ -1346,6 +1416,12 @@ export function ParentDashboard({
           onChangeTravelMode={handleChangeTravelMode}
           transitRoute={travelMode === 'transit' ? transitRoute : null}
           safetyRecommendation={safetyRecommendation}
+          startPointCoords={startPoint}
+          endPointCoords={endPoint}
+          isNightMode={isNightMode}
+          nightModeSetting={nightModeSetting}
+          onToggleNightMode={handleToggleNightMode}
+          onOpenChildPreview={onOpenChildPreview}
           argumentsText={argumentsText}
           layers={layers}
           onToggleLayer={toggleLayer}
@@ -1495,8 +1571,21 @@ export function ParentDashboard({
           }}
         />
 
+        {isNightMode && !activeSafeHaven && (
+          <div className="hidden md:flex absolute top-11 left-3 z-[400] pointer-events-auto">
+            <button
+              type="button"
+              onClick={handleToggleNightMode}
+              className="px-3 py-1 rounded-full bg-indigo-950/95 hover:bg-indigo-900 border border-indigo-400/60 text-indigo-100 text-[11px] font-bold shadow-md flex items-center gap-1.5 transition-colors"
+              title="Kliknutím přepnete noční bezpečnostní režim pro testování"
+            >
+              <span>🌙 Noční režim: upřednostňuji osvětlené třídy a MHD</span>
+            </button>
+          </div>
+        )}
+
         {isRoutingLoading && startPoint && endPoint && (
-           <div className={`absolute right-4 z-50 bg-slate-900/80 px-4 py-2 rounded-full text-emerald-400 text-xs font-bold animate-pulse border border-emerald-500 ${isPublic ? 'top-20' : 'top-4'}`}>
+           <div className="hidden md:block absolute top-16 right-16 z-50 bg-slate-900/95 px-4 py-2 rounded-full text-emerald-400 text-xs font-bold animate-pulse border border-emerald-500">
              Počítám bezpečnou trasu...
            </div>
         )}
@@ -1510,6 +1599,8 @@ export function ParentDashboard({
             routeData={currentRouteData}
             routeCoordinates={currentRouteData}
             isSosActive={sosAlert.active || Boolean(activeSafeHaven)}
+            sosRouteCoords={activeSafeHaven?.coordinates ?? null}
+            sosTargetHaven={activeSafeHaven?.haven ?? null}
             routeA={routeA}
             routeB={routeB}
             routeC={routeC}
@@ -1556,10 +1647,12 @@ export function ParentDashboard({
         {/* Safe Haven Banner */}
         <AnimatePresence>
           {activeSafeHaven && (
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[1050] w-[90%] max-w-lg flex justify-center">
+            <div className="fixed md:absolute top-16 md:top-4 left-1/2 -translate-x-1/2 z-[1060] w-[92%] max-w-lg flex justify-center pointer-events-none">
               <SafeHavenBanner
                 haven={activeSafeHaven.haven}
-                distanceMeters={activeSafeHaven.distance}
+                distanceMeters={activeSafeHaven.distanceMeters}
+                durationMinutes={activeSafeHaven.durationMinutes}
+                isCalculatingRoute={activeSafeHaven.isCalculating}
                 onCancel={handleCancelHaven}
               />
             </div>
@@ -1570,8 +1663,8 @@ export function ParentDashboard({
         <div 
           className="fixed md:absolute z-[1000] transition-all duration-300 pointer-events-auto"
           style={{ 
-            right: 'calc(1rem + env(safe-area-inset-right, 0px))',
-            bottom: 'calc(var(--bottom-sheet-height, 9.5rem) + 4.5rem + env(safe-area-inset-bottom, 0px))' 
+            right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',
+            bottom: 'calc(var(--bottom-sheet-height, 186px) + 76px + env(safe-area-inset-bottom, 0px))' 
           }}
         >
           <button
@@ -1608,12 +1701,12 @@ export function ParentDashboard({
         <div 
           className="fixed md:absolute z-[1000] transition-all duration-300 pointer-events-auto"
           style={{ 
-            right: 'calc(1rem + env(safe-area-inset-right, 0px))',
-            bottom: 'calc(var(--bottom-sheet-height, 9.5rem) + 12px + env(safe-area-inset-bottom, 0px))' 
+            right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',
+            bottom: 'calc(var(--bottom-sheet-height, 186px) + 12px + env(safe-area-inset-bottom, 0px))' 
           }}
         >
           <SafeHavenButton
-            currentLocation={simulatedLocation}
+            currentLocation={userLocation ?? startPoint ?? simulatedLocation}
             onNavigateToHaven={handleNavigateToHaven}
             activeHaven={activeSafeHaven?.haven ?? null}
             onCancelHaven={handleCancelHaven}
@@ -1669,15 +1762,10 @@ export function ParentDashboard({
             </motion.div>
           )}
         </AnimatePresence>
-        {/* Správa očekávání u PWA na pozadí (diskrétní informační tip) */}
+        {/* Správa očekávání u PWA na pozadí (pouze na desktopu, aby na mobilu neblokovala mapu) */}
         {showPwaTip && (
           <div 
-            className="fixed md:bottom-5 md:left-6 md:right-auto md:max-w-md z-[1000] bg-slate-900/95 border border-slate-700/80 rounded-2xl p-3 sm:p-3.5 shadow-2xl text-xs text-slate-300 leading-relaxed flex items-start gap-2.5 pointer-events-auto animate-fadeIn max-w-[calc(100vw-1.5rem)]"
-            style={{
-              left: 'calc(0.75rem + env(safe-area-inset-left, 0px))',
-              right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',
-              bottom: 'calc(var(--bottom-sheet-height, 9.5rem) + 84px + env(safe-area-inset-bottom, 0px))'
-            }}
+            className="hidden md:flex fixed md:bottom-5 md:left-6 md:right-auto md:max-w-md z-[1000] bg-slate-900/95 border border-slate-700/80 rounded-2xl p-3.5 shadow-2xl text-xs text-slate-300 leading-relaxed items-start gap-2.5 pointer-events-auto animate-fadeIn"
           >
             <span className="text-base shrink-0">💡</span>
             <div className="flex-1 min-w-0">

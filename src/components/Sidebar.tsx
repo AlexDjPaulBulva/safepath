@@ -8,11 +8,12 @@ import { SmartSafetyRecommendation } from '../lib/routeEvaluator';
 import { SafetyReveal } from '../types/safety';
 import { PrivacyModal } from './PrivacyModal';
 import { terminateChildNavigation, dispatchRouteToChild } from '../lib/liveSync';
+import { buildChildShareUrl } from '../lib/childNavigation';
 import { useAppStore } from '../store/useAppStore';
 
 export type RouteStats = RouteResult;
 
-export type SheetState = 'minimized' | 'peek' | 'expanded';
+export type SheetState = 'collapsed' | 'expanded';
 
 interface SidebarProps {
   startPointName: string;
@@ -51,6 +52,12 @@ interface SidebarProps {
   onChangeTravelMode?: (mode: 'walk' | 'transit') => void;
   transitRoute?: TransitRouteResult | null;
   safetyRecommendation?: SmartSafetyRecommendation | null;
+  startPointCoords?: { lat: number; lng: number } | null;
+  endPointCoords?: { lat: number; lng: number } | null;
+  isNightMode?: boolean;
+  nightModeSetting?: 'auto' | 'night' | 'day';
+  onToggleNightMode?: () => void;
+  onOpenChildPreview?: (shareUrl: string) => void;
 }
 
 export const RouteSafetyBenefits = React.memo(function RouteSafetyBenefits() {
@@ -388,7 +395,9 @@ export const Sidebar = React.memo(function Sidebar({
   isSimulating = false, onToggleSimulation, activeProfiles = ['parent'], activeMode, onMetricHover,
   isRoutingLoading = false, routingError = null,
   userLocation = null, onRecenterGps, onRouteCalculated,
-  travelMode = 'transit', onChangeTravelMode, transitRoute = null, safetyRecommendation = null
+  travelMode = 'transit', onChangeTravelMode, transitRoute = null, safetyRecommendation = null,
+  startPointCoords = null, endPointCoords = null,
+  isNightMode = false, nightModeSetting = 'auto', onToggleNightMode, onOpenChildPreview
 }: SidebarProps) {
   const handleSelectStartCoords = onSelectStartCoords || onSelectStart;
   const handleSelectEndCoords = onSelectEndCoords || onSelectEnd;
@@ -418,39 +427,70 @@ export const Sidebar = React.memo(function Sidebar({
       });
     }
   }, [calculatedRoute, onRouteCalculated]);
-  // 1. Třípolohový ergonomický Bottom Sheet pro mobil:
-  // - minimized: tenká spodní lišta (cca 48px)
-  // - peek: výchozí náhled s drag lištou a kompaktními vstupy (cca 148px)
-  // - expanded: plné rozbalení (85vh)
-  const [sheetState, setSheetState] = useState<SheetState>('peek');
+  // Dvoustavový mobilní Bottom Sheet: sbalený (~28 % dole) vs rozbalený (85dvh)
+  const [sheetState, setSheetState] = useState<SheetState>('collapsed');
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [manualChildCode, setManualChildCode] = useState('');
 
   const storePairedCode = useAppStore((state) => state.pairedChildCode);
   const selectedChildCode = storePairedCode || (typeof window !== 'undefined' ? localStorage.getItem('safepath_paired_child_code') : null);
   const [routeDispatched, setRouteDispatched] = useState<boolean>(false);
   const [isDispatching, setIsDispatching] = useState<boolean>(false);
 
-  const handleDispatchRouteToChild = async () => {
-    if (!routeA) return;
-    let pathCoords: [number, number][] = [];
-    if (typeof routeA.geometry === 'string') {
-      try {
-        const decoded = polyline.decode(routeA.geometry);
-        pathCoords = decoded.map(([lat, lng]) => [lat, lng]);
-      } catch (err) {
-        console.warn('Sidebar polyline decode error:', err);
-      }
-    } else if (Array.isArray(routeA.geometry)) {
-      pathCoords = routeA.geometry;
-    }
-    if (pathCoords.length < 2) return;
+  const shareUrl = useMemo(() => {
+    const pathCoords = routeA ? extractRouteCoordinates(routeA) : [];
+    const firstPt = pathCoords.length >= 1 ? pathCoords[0] : null;
+    const lastPt = pathCoords.length >= 2 ? pathCoords[pathCoords.length - 1] : null;
+    const fromLat = startPointCoords?.lat ?? (firstPt ? (firstPt[0] > 30 ? firstPt[0] : firstPt[1]) : null);
+    const fromLng = startPointCoords?.lng ?? (firstPt ? (firstPt[0] > 30 ? firstPt[1] : firstPt[0]) : null);
+    const toLat = endPointCoords?.lat ?? (lastPt ? (lastPt[0] > 30 ? lastPt[0] : lastPt[1]) : null);
+    const toLng = endPointCoords?.lng ?? (lastPt ? (lastPt[0] > 30 ? lastPt[1] : lastPt[0]) : null);
+    if (fromLat === null || fromLng === null || toLat === null || toLng === null) return '';
 
-    const targetCode = selectedChildCode || prompt('Zadejte 6místný kód dítěte pro odeslání trasy:');
+    return buildChildShareUrl({
+      fromLat,
+      fromLng,
+      toLat,
+      toLng,
+      transport: travelMode,
+      fromName: startPointName,
+      toName: endPointName
+    });
+  }, [routeA, startPointCoords, endPointCoords, travelMode, startPointName, endPointName]);
+
+  const handleOpenShareModal = () => {
+    if (!routeA && !transitRoute) return;
+    setShareCopied(false);
+    setManualChildCode(selectedChildCode || '');
+    setIsShareModalOpen(true);
+  };
+
+  const handleCopyShareUrl = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 3000);
+    } catch {
+      // Fallback výběr
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 3000);
+    }
+  };
+
+  const handleDispatchLiveCode = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!routeA) return;
+    const targetCode = (manualChildCode || selectedChildCode || '').trim();
     if (!targetCode) return;
+    let pathCoords = extractRouteCoordinates(routeA);
+    if (pathCoords.length < 2) return;
 
     setIsDispatching(true);
     try {
-      await dispatchRouteToChild(targetCode.trim(), {
+      await dispatchRouteToChild(targetCode, {
         pathCoords,
         start: { lat: pathCoords[0][0], lng: pathCoords[0][1], name: startPointName },
         end: { lat: pathCoords[pathCoords.length - 1][0], lng: pathCoords[pathCoords.length - 1][1], name: endPointName },
@@ -463,7 +503,6 @@ export const Sidebar = React.memo(function Sidebar({
       setTimeout(() => setRouteDispatched(false), 5000);
     } catch (err) {
       console.error('Chyba odeslání trasy dítěti:', err);
-      alert('Trasu se nepodařilo odeslat. Zkontrolujte připojení.');
     } finally {
       setIsDispatching(false);
     }
@@ -471,19 +510,15 @@ export const Sidebar = React.memo(function Sidebar({
 
   const touchStartY = useRef<number | null>(null);
 
-  // Synchronizace CSS proměnné --bottom-sheet-height pro plynulé umístění Safe Haven FAB a GPS tlačítek
+  // Synchronizace CSS proměnné --bottom-sheet-height (~28 % výšky mobilu) pro čisté odsazení SOS, GPS a atribuce
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const updateHeight = () => {
       if (window.innerWidth >= 768) {
         document.documentElement.style.setProperty('--bottom-sheet-height', '0px');
       } else {
-        const heights: Record<SheetState, string> = {
-          minimized: '48px',
-          peek: '148px',
-          expanded: '85vh'
-        };
-        document.documentElement.style.setProperty('--bottom-sheet-height', heights[sheetState]);
+        const collapsedPx = Math.round(Math.min(228, Math.max(178, window.innerHeight * 0.28)));
+        document.documentElement.style.setProperty('--bottom-sheet-height', `${collapsedPx}px`);
       }
     };
     updateHeight();
@@ -500,18 +535,10 @@ export const Sidebar = React.memo(function Sidebar({
     const touchEndY = e.changedTouches[0].clientY;
     const diff = touchStartY.current - touchEndY; // > 0 swipe nahoru, < 0 swipe dolů
     
-    if (diff > 30) {
-      if (sheetState === 'minimized') {
-        setSheetState('peek');
-      } else if (sheetState === 'peek') {
-        setSheetState('expanded');
-      }
-    } else if (diff < -30) {
-      if (sheetState === 'expanded') {
-        setSheetState('peek');
-      } else if (sheetState === 'peek') {
-        setSheetState('minimized');
-      }
+    if (diff > 28 && sheetState === 'collapsed') {
+      setSheetState('expanded');
+    } else if (diff < -28 && sheetState === 'expanded') {
+      setSheetState('collapsed');
     }
     touchStartY.current = null;
   };
@@ -526,11 +553,10 @@ export const Sidebar = React.memo(function Sidebar({
 
   return (
     <>
-      {/* Mobile Backdrop při plném rozbalení Bottom Sheetu */}
       {sheetState === 'expanded' && (
         <div 
-          onClick={() => setSheetState('peek')}
-          className="fixed inset-0 bg-slate-950/75 z-20 md:hidden pointer-events-auto transition-opacity"
+          onClick={() => setSheetState('collapsed')}
+          className="fixed inset-0 bg-slate-950/80 z-20 md:hidden pointer-events-auto transition-opacity"
           aria-hidden="true"
         />
       )}
@@ -543,175 +569,156 @@ export const Sidebar = React.memo(function Sidebar({
           w-full md:w-96 md:max-w-md bg-slate-900 border-slate-700/60 shadow-2xl flex flex-col pointer-events-auto z-30 transition-all duration-300 ease-out
           md:relative md:h-full md:border-r md:pt-3 md:px-4 md:pb-0
           fixed inset-x-0 bottom-0 rounded-t-3xl border-t
-          ${sheetState === 'minimized' ? 'max-md:h-[52px] max-md:max-h-[52px] max-md:overflow-hidden max-md:p-0' : ''}
-          ${sheetState === 'peek' ? 'max-md:h-[154px] max-md:max-h-[154px] max-md:overflow-hidden max-md:pt-1.5 max-md:px-3.5 max-md:pb-2' : ''}
-          ${sheetState === 'expanded' ? 'max-md:h-[85vh] max-md:max-h-[85vh] max-md:pt-2 max-md:px-4 max-md:pb-0' : ''}
+          ${sheetState === 'collapsed' ? 'max-md:h-[28dvh] max-md:min-h-[178px] max-md:max-h-[228px] max-md:overflow-hidden max-md:pt-1.5 max-md:px-3.5 max-md:pb-2.5' : ''}
+          ${sheetState === 'expanded' ? 'max-md:h-[85dvh] max-md:max-h-[85dvh] max-md:pt-2 max-md:px-4 max-md:pb-0' : ''}
         `}
       >
         {/* ======================================================== */}
-        {/* MOBILNÍ STAV 1: MINIMIZED (Výška 52px)                     */}
+        {/* MOBILNÍ STAV 1: SBALENÝ (~28 % výšky dole)               */}
         {/* ======================================================== */}
         <div 
-          className={`block md:hidden flex-col h-[52px] shrink-0 justify-between select-none cursor-pointer active:bg-slate-800/60 ${sheetState === 'minimized' ? 'flex' : 'hidden'} md:!hidden`}
-          onClick={() => setSheetState('peek')}
+          className={`md:hidden flex-col flex-1 justify-between min-h-0 select-none ${sheetState === 'collapsed' ? 'flex' : 'hidden'}`}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
-          <div className="w-12 h-1 bg-slate-600 rounded-full mx-auto mt-1.5 cursor-grab" />
-          <div className="flex items-center justify-between px-3.5 pb-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
-              <span className="text-xs font-bold text-white truncate">
-                {routeA ? `Naviguji: ${routeA.duration} min (${routeA.distance.toFixed(1)} km)` : 'SafePath: Bezpečná trasa'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); setSheetState('peek'); }}
-              className="text-[11px] font-bold text-emerald-400 bg-emerald-950/80 px-3 py-1.5 rounded-lg border border-emerald-600/50 flex items-center gap-1 active:scale-95 shrink-0 min-h-[36px]"
-            >
-              <span>Přehled</span>
-              <span>▲</span>
-            </button>
-          </div>
-        </div>
-
-        {/* ======================================================== */}
-        {/* MOBILNÍ STAV 2: PEEK (Výchozí náhled, výška ~154px)         */}
-        {/* ======================================================== */}
-        <div 
-          className={`block md:hidden flex-col shrink-0 select-none ${sheetState === 'peek' ? 'flex' : 'hidden'} md:!hidden`}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-        >
-          {/* Drag Bar & Summary Row */}
-          <div className="w-12 h-1.5 bg-slate-500/80 rounded-full mx-auto mt-1 mb-1.5 cursor-grab" />
-          <div className="flex items-center justify-between px-1 mb-2 block md:hidden">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
-              <span className="text-xs font-black text-white">SafePath</span>
-              {travelMode === 'transit' && transitRoute && !transitRoute.isShortWalkFaster ? (
-                <span className="text-xs font-bold text-blue-400 truncate">
-                  🚋 {transitRoute.totalMinutes} min • {transitRoute.totalDistanceKm.toFixed(2)} km
-                </span>
-              ) : routeA && (
-                <span className="text-xs font-bold text-emerald-400 truncate">
-                  ⏱️ {routeA.duration} min • {routeA.distance.toFixed(2)} km
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+          {/* Drag Bar & Horní souhrn režimu + času */}
+          <div>
+            <div
+              onClick={() => setSheetState('expanded')}
+              className="w-12 h-1.5 bg-slate-500/80 rounded-full mx-auto mt-0.5 mb-1.5 cursor-grab"
+            />
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onChangeTravelMode?.(travelMode === 'transit' ? 'walk' : 'transit')}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                    travelMode === 'transit'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-emerald-600 text-white'
+                  }`}
+                  title="Přepnout režim MHD + pěšky / Pěšky"
+                >
+                  <span>{travelMode === 'transit' ? '🚋' : '🚶'}</span>
+                  <span>{travelMode === 'transit' ? 'MHD + pěšky' : 'Pěšky'}</span>
+                  <RecommendedCheckBadge
+                    recommended={safetyRecommendation?.recommendedMode === travelMode}
+                    activeMode={travelMode}
+                  />
+                </button>
+                {isNightMode && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-indigo-950/90 border border-indigo-500/50 text-indigo-200 text-[10px] font-bold shrink-0" title="Noční bezpečnostní režim aktivní">
+                    🌙
+                  </span>
+                )}
+                {travelMode === 'transit' && transitRoute && !transitRoute.isShortWalkFaster ? (
+                  <span className="text-xs font-extrabold text-white truncate">
+                    {transitRoute.totalMinutes} min • {transitRoute.totalDistanceKm.toFixed(1)} km
+                  </span>
+                ) : routeA ? (
+                  <span className="text-xs font-extrabold text-white truncate">
+                    {routeA.duration} min • {routeA.distance.toFixed(2)} km
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold text-slate-300 truncate">
+                    Naplánuj bezpečnou cestu
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setSheetState('expanded')}
-                className="text-[11px] font-bold text-slate-200 bg-slate-800/90 hover:bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-1 active:scale-95 min-h-[36px]"
+                className="text-[11px] font-bold text-slate-100 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded-lg border border-slate-700 flex items-center gap-1 active:scale-95 shrink-0 min-h-[32px]"
               >
                 <span>Detaily</span>
                 <span className="text-emerald-400">▲</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setSheetState('minimized')}
-                className="text-xs text-slate-400 hover:text-white px-2 py-1.5 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg"
-                title="Sbalit panel"
-                aria-label="Sbalit panel"
-              >
-                ▼
-              </button>
+            </div>
+
+            {/* Stručné bezpečnostní hodnocení */}
+            <div
+              onClick={() => setSheetState('expanded')}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800/90 border border-slate-700/80 text-[11px] text-slate-200 flex items-center justify-between gap-2 cursor-pointer"
+            >
+              {(() => {
+                const activeEval = travelMode === 'transit'
+                  ? safetyRecommendation?.transitEval
+                  : safetyRecommendation?.walkEval;
+                const score = activeEval?.safetyScore ?? routeA?.metrics?.overallSafetyScore;
+                const hazards = activeEval?.hazardsCount ?? routeA?.metrics?.collisionIntersectionsCount ?? 0;
+                if (routeA && typeof score === 'number') {
+                  return (
+                    <>
+                      <span className="truncate font-medium">
+                        {safetyRecommendation?.reason || (hazards === 0 ? 'Bezpečný koridor bez rizik v okolí' : `Hodnocení trasy: ${hazards} rizik v okolí`)}
+                      </span>
+                      <span className={`font-black shrink-0 ${score >= 75 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                        {score}/100
+                      </span>
+                    </>
+                  );
+                }
+                return (
+                  <span className="truncate text-slate-300">
+                    Klepněte pro zadání ODKUD / KAM nebo vyberte body v mapě
+                  </span>
+                );
+              })()}
             </div>
           </div>
 
-          {/* Přímo pod ním kompaktní vstupní pole ODKUD a KAM pro okamžitou změnu bez otevírání celého panelu */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 px-1 mb-1">
+          {/* Dolní hlavní akce ve sbaleném stavu */}
+          <div className="pt-1.5">
+            {routeA ? (
               <button
                 type="button"
-                onClick={() => {
-                  handleSelectStartCoords?.(50.0650, 14.4300, 'Domov (Pod Karlovem)');
-                }}
-                className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition-all active:scale-95 shadow-sm"
+                onClick={handleOpenShareModal}
+                className="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] border border-emerald-400 min-h-[42px]"
               >
-                <span>🏠</span>
-                <span>Domov</span>
+                <span>📲</span>
+                <span>Odeslat trasu dítěti</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  handleSelectEndCoords?.(50.0820, 14.4450, 'Škola (Kubelíkova)');
-                }}
-                className="flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition-all active:scale-95 shadow-sm"
-              >
-                <span>🎒</span>
-                <span>Škola</span>
-              </button>
-            </div>
-            <div 
-              onClick={() => setSheetState('expanded')}
-              className="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-xl px-3 py-2 cursor-pointer active:bg-slate-700/80 transition-colors min-h-[40px]"
-            >
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 mr-2" />
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1.5 shrink-0">Od:</span>
-              <span className="text-xs font-semibold text-slate-200 truncate flex-1">
-                {startPointName || 'Zvolte odkud vyrazit...'}
-              </span>
-            </div>
-            <div 
-              onClick={() => setSheetState('expanded')}
-              className="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-xl px-3 py-2 cursor-pointer active:bg-slate-700/80 transition-colors min-h-[40px]"
-            >
-              <div className="w-2.5 h-2.5 rounded-full bg-blue-400 shrink-0 mr-2" />
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1.5 shrink-0">Do:</span>
-              <span className="text-xs font-semibold text-slate-200 truncate flex-1">
-                {endPointName || 'Zvolte cíl cesty...'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-              <button
-                type="button"
-                onClick={() => onChangeTravelMode?.('transit')}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
-                  travelMode === 'transit'
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-800/90 text-slate-300 border border-slate-700'
-                }`}
-              >
-                <span>🚋</span>
-                <span>MHD + pěšky</span>
-                <RecommendedCheckBadge
-                  recommended={safetyRecommendation?.recommendedMode === 'transit'}
-                  activeMode={travelMode === 'transit' ? 'transit' : null}
-                />
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTravelMode?.('walk')}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
-                  travelMode !== 'transit'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-slate-800/90 text-slate-300 border border-slate-700'
-                }`}
-              >
-                <span>🚶</span>
-                <span>Pěšky</span>
-                <RecommendedCheckBadge
-                  recommended={safetyRecommendation?.recommendedMode === 'walk'}
-                  activeMode={travelMode !== 'transit' ? 'walk' : null}
-                />
-              </button>
-            </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectStartCoords?.(50.0650, 14.4300, 'Domov (Pod Karlovem)')}
+                  className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1"
+                >
+                  <span>🏠</span>
+                  <span>Domov</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectEndCoords?.(50.0820, 14.4450, 'Škola (Kubelíkova)')}
+                  className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1"
+                >
+                  <span>🎒</span>
+                  <span>Škola</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSheetState('expanded')}
+                  className="py-2 px-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 text-[11px] font-bold text-white flex items-center justify-center gap-1"
+                >
+                  <span>🔍</span>
+                  <span>Hledat</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         {/* ======================================================== */}
-        {/* MOBILNÍ STAV 3: EXPANDED (85vh) & DESKTOP ROZVRŽENÍ         */}
+        {/* MOBILNÍ STAV 2: EXPANDED (85dvh) & DESKTOP ROZVRŽENÍ     */}
         {/* ======================================================== */}
         <div 
           className={`flex-1 flex-col min-h-0 overflow-hidden md:flex ${sheetState === 'expanded' ? 'flex' : 'hidden md:flex'}`}
         >
-          {/* Mobilní lišta pro stažení z Expanded do Peek */}
+          {/* Mobilní lišta pro stažení z Expanded do Collapsed */}
           <div 
             className="block md:hidden flex-col items-center pt-1 pb-2 shrink-0 cursor-pointer select-none border-b border-slate-800 mb-2 min-h-[44px] flex justify-center md:!hidden"
-            onClick={() => setSheetState('peek')}
+            onClick={() => setSheetState('collapsed')}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
           >
@@ -829,6 +836,29 @@ export const Sidebar = React.memo(function Sidebar({
                 />
               </button>
             </div>
+
+            {/* Štítek automatického nočního bezpečnostního režimu s možností ručního přepnutí */}
+            {onToggleNightMode && (
+              <button
+                type="button"
+                onClick={onToggleNightMode}
+                className={`w-full px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors ${
+                  isNightMode
+                    ? 'bg-indigo-950/90 border-indigo-500/60 text-indigo-100 hover:bg-indigo-900/90'
+                    : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
+                }`}
+                title="Kliknutím přepnete noční bezpečnostní vyhodnocení (auto / noční / denní test)"
+              >
+                <span className="truncate text-left">
+                  {isNightMode
+                    ? '🌙 Noční režim: upřednostňuji osvětlené třídy a MHD'
+                    : '☀️ Denní režim (klepněte pro test 🌙 Nočního režimu)'}
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900/80 border border-slate-700 shrink-0">
+                  {nightModeSetting === 'auto' ? 'Auto' : (nightModeSetting === 'night' ? 'Noc' : 'Den')}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Samostatně scrollovatelný obsah */}
@@ -955,7 +985,7 @@ export const Sidebar = React.memo(function Sidebar({
                   <div className="mb-3 space-y-2">
                     <button
                       type="button"
-                      onClick={handleDispatchRouteToChild}
+                      onClick={handleOpenShareModal}
                       disabled={isDispatching}
                       className="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-3.5 px-4 rounded-xl text-sm transition-all shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 active:scale-[0.98] border border-emerald-400"
                     >
@@ -991,7 +1021,7 @@ export const Sidebar = React.memo(function Sidebar({
                 <div className="pt-1 space-y-2">
                   <button
                     type="button"
-                    onClick={handleDispatchRouteToChild}
+                    onClick={handleOpenShareModal}
                     disabled={isDispatching}
                     className="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-3.5 px-4 rounded-xl text-sm transition-all shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 active:scale-[0.98] border border-emerald-400"
                   >
@@ -1120,6 +1150,120 @@ export const Sidebar = React.memo(function Sidebar({
         isOpen={isPrivacyModalOpen}
         onClose={() => setIsPrivacyModalOpen(false)}
       />
+
+      {/* Modal sdílení trasy do dětské navigace (?mode=child) */}
+      {isShareModalOpen && (
+        <div
+          className="fixed inset-0 z-[10002] bg-slate-950/85 flex items-center justify-center p-4 pointer-events-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Odeslat trasu dítěti"
+          onClick={() => setIsShareModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <span>📲</span>
+                  <span>Odeslat trasu dítěti</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Sdílejte přímý odkaz do telefonu dítěte nebo rovnou otevřete zjednodušenou dětskou navigaci.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(false)}
+                className="text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold"
+                aria-label="Zavřít modal"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-800/90 border border-slate-700 text-xs space-y-1">
+              <div className="font-bold text-slate-200 truncate">
+                {startPointName || 'Start'} → {endPointName || 'Cíl'}
+              </div>
+              <div className="text-slate-400 flex items-center gap-2">
+                <span>{travelMode === 'transit' ? '🚋 MHD + pěšky' : '🚶 Pěšky'}</span>
+                {routeA && <span>• {routeA.duration} min ({routeA.distance.toFixed(2)} km)</span>}
+              </div>
+            </div>
+
+            {shareUrl && (
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Sdílecí odkaz s parametry trasy
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={shareUrl}
+                    onFocus={(e) => e.target.select()}
+                    className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 font-mono truncate"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyShareUrl}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition-colors shrink-0 ${
+                      shareCopied
+                        ? 'bg-emerald-600 border-emerald-400 text-white'
+                        : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-white'
+                    }`}
+                  >
+                    {shareCopied ? '✓ Zkopírováno' : '📋 Kopírovat odkaz'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsShareModalOpen(false);
+                if (shareUrl) {
+                  onOpenChildPreview?.(shareUrl);
+                }
+              }}
+              disabled={!shareUrl}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-sm border border-emerald-400 shadow-lg flex items-center justify-center gap-2 active:scale-[0.98]"
+            >
+              <span>🧒</span>
+              <span>Otevřít dětský náhled</span>
+            </button>
+
+            <form onSubmit={handleDispatchLiveCode} className="pt-2 border-t border-slate-800 space-y-2">
+              <div className="text-[11px] text-slate-400 font-semibold">
+                Nebo odeslat přes 6místný párovací kód zařízení:
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={manualChildCode}
+                  onChange={(e) => setManualChildCode(e.target.value)}
+                  placeholder="Např. SAFE-4821"
+                  className="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={!manualChildCode.trim() || isDispatching}
+                  className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-bold border border-blue-400 shrink-0"
+                >
+                  {isDispatching ? 'Odesílám...' : 'Odeslat kódem'}
+                </button>
+              </div>
+              {routeDispatched && (
+                <div className="text-xs text-emerald-400 font-bold">✓ Trasa odeslána na spárované zařízení.</div>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
     </>
   );
 });

@@ -1,7 +1,7 @@
 // SyncEngine simuluje backendovou komunikaci mezi dvěma zařízeními (záložkami) přes LocalStorage.
 // Zprávy se posílají tak, že se zapíší do localStorage, což vyvolá událost 'storage' v ostatních záložkách.
 
-export type SyncEventType = 'SOS_ALERT' | 'CHILD_LOCATION' | 'ROUTE_ASSIGNED' | 'PAIRING_SUCCESS' | 'TOGGLE_SIMULATION' | 'DEVIATION_ALERT' | 'MOTION_ANOMALY';
+export type SyncEventType = 'SOS_ALERT' | 'CHILD_LOCATION' | 'ROUTE_ASSIGNED' | 'PAIRING_SUCCESS' | 'TOGGLE_SIMULATION' | 'DEVIATION_ALERT' | 'MOTION_ANOMALY' | 'SAFE_ARRIVAL';
 
 export interface SyncMessage {
   type: SyncEventType;

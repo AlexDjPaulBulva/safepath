@@ -9,6 +9,8 @@ export const PRAGUE_CENTER_LNG_LAT: [number, number] = [14.4378, 50.0755];
 export const MAP_BACKGROUND_COLOR = '#f8f4f0';
 
 export const HAZARDS_LAYER_ID = 'hazards-incidents-layer';
+export const ROUTE_SAFE_HAVENS_SOURCE_ID = 'route-safe-havens-source';
+export const ROUTE_SAFE_HAVENS_LAYER_ID = 'route-safe-havens-layer';
 export const CORRIDOR_POINTS_SOURCE_ID = 'route-corridor-points-source';
 export const CORRIDOR_POINTS_LAYER_ID = 'route-corridor-points-layer';
 export const LIVE_ENTITIES_SOURCE_ID = 'live-entities-source';
@@ -180,28 +182,44 @@ function ensureCorridorSpriteIcons(map: maplibregl.Map): void {
     ctx.fill();
   });
 
-  // 2. Safe Haven nouzový úkryt
-  registerCanvasSprite(map, 'corridor-haven-icon', 36, (ctx, size) => {
+  // 2. Safe Haven nouzový úkryt (čistý modrozelený štít pro WebGL GeoJSON vrstvy)
+  const drawTealShield = (ctx: CanvasRenderingContext2D, size: number) => {
     const c = size / 2;
+    const r = size * 0.42;
     ctx.beginPath();
-    ctx.arc(c, c, 15, 0, Math.PI * 2);
-    ctx.fillStyle = '#e11d48';
+    ctx.arc(c, c, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#0d9488';
     ctx.fill();
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = Math.max(2, size * 0.065);
+    ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
+    // Bílý obrys/výplň štítu uprostřed
+    const w = size * 0.38;
+    const topY = c - size * 0.22;
+    const midY = c + size * 0.01;
+    const botY = c + size * 0.24;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(c, c - 8);
-    ctx.lineTo(c - 6.5, c - 5);
-    ctx.lineTo(c - 6.5, c + 0.5);
-    ctx.quadraticCurveTo(c - 6, c + 6.5, c, c + 9);
-    ctx.quadraticCurveTo(c + 6, c + 6.5, c + 6.5, c + 0.5);
-    ctx.lineTo(c + 6.5, c - 5);
+    ctx.moveTo(c, topY);
+    ctx.lineTo(c - w * 0.5, topY + size * 0.08);
+    ctx.lineTo(c - w * 0.5, midY);
+    ctx.quadraticCurveTo(c - w * 0.45, botY - size * 0.06, c, botY);
+    ctx.quadraticCurveTo(c + w * 0.45, botY - size * 0.06, c + w * 0.5, midY);
+    ctx.lineTo(c + w * 0.5, topY + size * 0.08);
     ctx.closePath();
     ctx.fill();
-  });
+
+    // Jemný modrozelený křížek bezpečí uvnitř štítu
+    ctx.fillStyle = '#0f766e';
+    const barW = Math.max(2, size * 0.055);
+    const barL = size * 0.14;
+    ctx.fillRect(c - barW / 2, c - barL / 2 - size * 0.01, barW, barL);
+    ctx.fillRect(c - barL / 2, c - barW / 2 - size * 0.01, barL, barW);
+  };
+
+  registerCanvasSprite(map, 'corridor-haven-icon', 38, drawTealShield);
+  registerCanvasSprite(map, 'route-safe-haven-shield-icon', 40, drawTealShield);
 
   // 3. Školní zóna ZŠ (IPR Praha)
   registerCanvasSprite(map, 'corridor-school-icon', 36, (ctx, size) => {
@@ -991,6 +1009,79 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
   }
 }
 
+export interface RouteSafeHavenPoint {
+  id: string;
+  name: string;
+  address: string;
+  distanceMeters: number;
+  lng: number;
+  lat: number;
+  categoryLabel: string;
+  is247: boolean;
+  phone?: string;
+  popupHtml: string;
+}
+
+/**
+ * Vykresluje 2–3 nejbližší Safe Havens v okruhu do 250 m podél aktivní trasy čistě v GPU WebGL vrstvě (ikona modrozeleného štítu).
+ */
+export function updateRouteSafeHavensLayer(
+  map: maplibregl.Map,
+  havens: RouteSafeHavenPoint[]
+): void {
+  if (!map || !map.getStyle()) return;
+
+  try {
+    ensureCorridorSpriteIcons(map);
+
+    const fc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+      type: 'FeatureCollection',
+      features: havens.map((h) => ({
+        type: 'Feature',
+        properties: {
+          id: h.id,
+          name: h.name,
+          address: h.address,
+          distanceMeters: h.distanceMeters,
+          categoryLabel: h.categoryLabel,
+          is247: h.is247,
+          phone: h.phone || '',
+          popupHtml: h.popupHtml
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [h.lng, h.lat]
+        }
+      }))
+    };
+
+    const source = map.getSource(ROUTE_SAFE_HAVENS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!source) {
+      map.addSource(ROUTE_SAFE_HAVENS_SOURCE_ID, { type: 'geojson', data: fc });
+    } else {
+      source.setData(fc);
+    }
+
+    if (!map.getLayer(ROUTE_SAFE_HAVENS_LAYER_ID)) {
+      map.addLayer({
+        id: ROUTE_SAFE_HAVENS_LAYER_ID,
+        type: 'symbol',
+        source: ROUTE_SAFE_HAVENS_SOURCE_ID,
+        minzoom: 11,
+        layout: {
+          'icon-image': 'route-safe-haven-shield-icon',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.70, 13.5, 0.86, 16, 1.02],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': 90
+        }
+      });
+    }
+  } catch (err) {
+    console.warn('MapCore: Chyba při aktualizaci WebGL vrstvy Safe Havens:', err);
+  }
+}
+
 export interface CorridorGeoJSONFeatureProps {
   id: string;
   category: 'camera' | 'haven' | 'school' | 'traffic_light';
@@ -1277,6 +1368,7 @@ export function restoreMissingMapCoreImage(map: maplibregl.Map, imageId: string)
   } else if (
     imageId === 'corridor-camera-icon' ||
     imageId === 'corridor-haven-icon' ||
+    imageId === 'route-safe-haven-shield-icon' ||
     imageId === 'corridor-school-icon' ||
     imageId === 'corridor-traffic-icon'
   ) {

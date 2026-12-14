@@ -14,6 +14,7 @@ export function setupMapClickHandler(
     try {
       const interactiveLayers = [
         'hazards-incidents-layer',
+        'route-safe-havens-layer',
         'route-corridor-points-layer',
         'live-entities-layer'
       ].filter((id) => Boolean(map.getLayer(id)));

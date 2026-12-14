@@ -18,8 +18,50 @@ export interface ModeSafetyEvaluation {
 export interface SmartSafetyRecommendation {
   recommendedMode: 'walk' | 'transit';
   reason: string;
+  isNightMode: boolean;
   walkEval: ModeSafetyEvaluation;
   transitEval: ModeSafetyEvaluation;
+}
+
+/**
+ * Zjistí, zda je v Praze aktuálně po setmění podle měsíce a času:
+ * - říjen–březen: 16:30–7:00
+ * - duben–září: 20:30–5:30
+ */
+export function isPragueAfterDark(date: Date = new Date()): boolean {
+  let month = date.getMonth() + 1;
+  let hour = date.getHours();
+  let minute = date.getMinutes();
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Prague',
+      month: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(date);
+    const getNum = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    const pMonth = getNum('month');
+    const pHour = getNum('hour');
+    const pMinute = getNum('minute');
+    if (Number.isFinite(pMonth) && pMonth >= 1 && pMonth <= 12) month = pMonth;
+    if (Number.isFinite(pHour) && pHour >= 0 && pHour <= 24) hour = pHour % 24;
+    if (Number.isFinite(pMinute) && pMinute >= 0 && pMinute <= 59) minute = pMinute;
+  } catch {
+    // Fallback na lokální čas prohlížeče
+  }
+
+  const totalMinutes = hour * 60 + minute;
+  const isWinterHalf = month >= 10 || month <= 3;
+
+  if (isWinterHalf) {
+    // Říjen–březen: 16:30 (990 min) – 7:00 (420 min)
+    return totalMinutes >= 16 * 60 + 30 || totalMinutes < 7 * 60;
+  }
+
+  // Duben–září: 20:30 (1230 min) – 5:30 (330 min)
+  return totalMinutes >= 20 * 60 + 30 || totalMinutes < 5 * 60 + 30;
 }
 
 const WALK_HAZARD_CORRIDOR_METERS = 120;
@@ -84,23 +126,37 @@ function scoreModeSafety(params: {
   walkingMinutes: number;
   timeOfDay: number;
   isChildMode: boolean;
+  isNightMode?: boolean;
+  isTransitMode?: boolean;
 }): number {
-  const isNight = params.timeOfDay >= 17 || params.timeOfDay <= 6;
+  const isNight = params.isNightMode ?? isPragueAfterDark();
   let score = 90;
 
   // 1. Nejvyšší penalizace: riziková místa (červené vykřičníky) podél pěších úseků
-  score -= Math.min(60, params.hazardsCount * 11);
+  score -= Math.min(45, params.hazardsCount * 7);
 
-  // 2. Procento THMP osvětlení pěších úseků (vyšší váha večer a v noci)
-  const lightingWeight = isNight ? 0.35 : 0.16;
-  score -= (100 - params.lightingPercent) * lightingWeight;
+  // 2. Procento THMP osvětlení pěších úseků (v nočním režimu dvojnásobná penalizace pro < 50 % osvětlení)
+  const baseDeficit = 100 - params.lightingPercent;
+  if (isNight) {
+    const isPoorlyLit = params.lightingPercent < 50;
+    const lightingPenalty = baseDeficit * 0.18 * (isPoorlyLit ? 2 : 1);
+    score -= lightingPenalty;
+  } else {
+    score -= baseDeficit * 0.14;
+  }
 
-  // 3. Bonus za MKS kamery na trase / zastávkách
-  score += Math.min(12, params.camerasCount * 1.5);
+  // 3. Vyšší váha MKS kamer v noci + bezpečnostní bonus MHD zastávek po setmění
+  const cameraBonusPerUnit = isNight ? 2.6 : 1.5;
+  const maxCameraBonus = isNight ? 18 : 12;
+  score += Math.min(maxCameraBonus, params.camerasCount * cameraBonusPerUnit);
+
+  if (isNight && params.isTransitMode) {
+    score += 7;
+  }
 
   // 4. Mírná penalizace dlouhé chůze nad 15 min v režimu „Malé děti“ oproti MHD
   if (params.isChildMode && params.walkingMinutes > 15) {
-    score -= Math.min(14, (params.walkingMinutes - 15) * 0.9);
+    score -= Math.min(12, (params.walkingMinutes - 15) * (isNight ? 0.9 : 0.7));
   }
 
   return Math.max(0, Math.min(100, Math.round(score)));
@@ -116,6 +172,8 @@ export function evaluateWalkingCorridorSafety(params: {
   distanceMeters: number;
   timeOfDay: number;
   isChildMode: boolean;
+  isNightMode?: boolean;
+  isTransitMode?: boolean;
   osmCameras?: OSMSurveillanceFeature[];
   extraCamerasCount?: number;
 }): ModeSafetyEvaluation {
@@ -134,7 +192,9 @@ export function evaluateWalkingCorridorSafety(params: {
         camerasCount: params.extraCamerasCount || 0,
         walkingMinutes: params.walkingMinutes,
         timeOfDay: params.timeOfDay,
-        isChildMode: params.isChildMode
+        isChildMode: params.isChildMode,
+        isNightMode: params.isNightMode,
+        isTransitMode: params.isTransitMode
       })
     };
   }
@@ -207,7 +267,9 @@ export function evaluateWalkingCorridorSafety(params: {
     camerasCount,
     walkingMinutes: params.walkingMinutes,
     timeOfDay: params.timeOfDay,
-    isChildMode: params.isChildMode
+    isChildMode: params.isChildMode,
+    isNightMode: params.isNightMode,
+    isTransitMode: params.isTransitMode
   });
 
   return {
@@ -230,7 +292,9 @@ export function evaluateAndRecommendTravelMode(params: {
   osmCameras?: OSMSurveillanceFeature[];
   timeOfDay: number;
   isChildMode: boolean;
+  isNightMode?: boolean;
 }): SmartSafetyRecommendation {
+  const isNight = params.isNightMode ?? isPragueAfterDark();
   const walkGeometry = Array.isArray(params.walkRoute.geometry) ? params.walkRoute.geometry : [];
   const walkEval = evaluateWalkingCorridorSafety({
     walkSegments: [walkGeometry],
@@ -239,6 +303,8 @@ export function evaluateAndRecommendTravelMode(params: {
     distanceMeters: Math.round(params.walkRoute.totalDistance || params.walkRoute.distance * 1000),
     timeOfDay: params.timeOfDay,
     isChildMode: params.isChildMode,
+    isNightMode: isNight,
+    isTransitMode: false,
     osmCameras: params.osmCameras,
     extraCamerasCount: 0
   });
@@ -256,15 +322,20 @@ export function evaluateAndRecommendTravelMode(params: {
     distanceMeters: Math.round((params.transitRoute.totalDistanceKm || 0) * 1000),
     timeOfDay: params.timeOfDay,
     isChildMode: params.isChildMode,
+    isNightMode: isNight,
+    isTransitMode: !params.transitRoute.isShortWalkFaster,
     osmCameras: params.osmCameras,
     extraCamerasCount: params.transitRoute.totalCamerasOnStops || 0
   });
 
-  // 1. Pravidlo: Pěší trasa < 600 m a 0 rizikových bodů -> Pěšky
-  if (walkEval.distanceMeters < 600 && walkEval.hazardsCount === 0) {
+  // 1. Pravidlo: Pěší trasa < 600 m a 0 rizikových bodů -> Pěšky (v noci jen při dobrém osvětlení >= 50 %)
+  if (walkEval.distanceMeters < 600 && walkEval.hazardsCount === 0 && (!isNight || walkEval.lightingPercent >= 50)) {
     return {
       recommendedMode: 'walk',
-      reason: 'Automaticky vybráno Pěšky: krátká trasa pod 600 m bez rizikových míst.',
+      reason: isNight
+        ? 'Automaticky vybráno Pěšky (noční režim): krátká osvětlená trasa bez rizik.'
+        : 'Automaticky vybráno Pěšky: krátká trasa pod 600 m bez rizikových míst.',
+      isNightMode: isNight,
       walkEval,
       transitEval
     };
@@ -277,6 +348,18 @@ export function evaluateAndRecommendTravelMode(params: {
       reason: walkEval.hazardsCount === 0
         ? 'Automaticky vybráno Pěšky: rychlejší a stejně bezpečná cesta.'
         : 'Automaticky vybráno Pěšky: přímá chůze je rychlejší než čekání na MHD.',
+      isNightMode: isNight,
+      walkEval,
+      transitEval
+    };
+  }
+
+  // V nočním režimu při slabém osvětlení pěší trasy (< 50 %) automaticky preferujeme lépe osvětlené MHD + kamery
+  if (isNight && walkEval.lightingPercent < 50 && transitEval.safetyScore >= walkEval.safetyScore - 2) {
+    return {
+      recommendedMode: 'transit',
+      reason: 'Automaticky vybráno MHD (noční režim): pěší trasa má slabé osvětlení, MHD vede osvětleným koridorem.',
+      isNightMode: true,
       walkEval,
       transitEval
     };
@@ -293,7 +376,10 @@ export function evaluateAndRecommendTravelMode(params: {
         : 'nejbezpečnější cesta při srovnatelném čase';
     return {
       recommendedMode: 'walk',
-      reason: `Automaticky vybráno Pěšky: ${timeReason}.`,
+      reason: isNight
+        ? `Automaticky vybráno Pěšky (noční režim): osvětlená a ${timeReason}.`
+        : `Automaticky vybráno Pěšky: ${timeReason}.`,
+      isNightMode: isNight,
       walkEval,
       transitEval
     };
@@ -303,6 +389,8 @@ export function evaluateAndRecommendTravelMode(params: {
   let mhdWhy = `vyšší bezpečnostní skóre (${transitEval.safetyScore} b. vs ${walkEval.safetyScore} b.)`;
   if (walkEval.hazardsCount > transitEval.hazardsCount && walkEval.hazardsCount > 0) {
     mhdWhy = `bezpečnější než pěší trasa ${formatRiskPhraseInstrumental(walkEval.hazardsCount)}`;
+  } else if (isNight && walkEval.lightingPercent + 5 < transitEval.lightingPercent) {
+    mhdWhy = 'lépe osvětlené ulice a kamery MKS na zastávkách po setmění';
   } else if (walkEval.lightingPercent + 8 < transitEval.lightingPercent) {
     mhdWhy = 'lépe osvětlené pěší úseky oproti celé cestě pěšky';
   } else if (params.isChildMode && walkEval.walkingMinutes > 15 && transitEval.walkingMinutes <= walkEval.walkingMinutes - 3) {
@@ -311,7 +399,10 @@ export function evaluateAndRecommendTravelMode(params: {
 
   return {
     recommendedMode: 'transit',
-    reason: `Automaticky vybráno MHD: ${mhdWhy}.`,
+    reason: isNight
+      ? `Automaticky vybráno MHD (noční režim): ${mhdWhy}.`
+      : `Automaticky vybráno MHD: ${mhdWhy}.`,
+    isNightMode: isNight,
     walkEval,
     transitEval
   };

@@ -10,6 +10,11 @@ export const TRANSIT_WALK2_CORE_LAYER_ID = 'transit-walk2-core';
 export const TRANSIT_STOPS_SOURCE_ID = 'transit-stops-source';
 export const TRANSIT_STOPS_CIRCLE_LAYER_ID = 'transit-stops-circle';
 export const TRANSIT_STOPS_LABEL_LAYER_ID = 'transit-stops-label';
+export const SOS_ROUTE_SOURCE_ID = 'sos-emergency-route-source';
+export const SOS_ROUTE_CASING_LAYER_ID = 'sos-emergency-route-casing';
+export const SOS_ROUTE_CORE_LAYER_ID = 'sos-emergency-route-core';
+export const SOS_TARGET_POINT_SOURCE_ID = 'sos-target-point-source';
+export const SOS_TARGET_POINT_LAYER_ID = 'sos-target-point-layer';
 
 export const OFFICIAL_METRO_COLORS = {
   A: '#00A562',
@@ -96,6 +101,7 @@ const DEFAULT_CORE_OPACITY = 1.0;
 const lastRouteCoordsSignature = new WeakMap<maplibregl.Map, string>();
 const lastWalk2Signature = new WeakMap<maplibregl.Map, string>();
 const lastTransitSignature = new WeakMap<maplibregl.Map, string>();
+const lastSosSignature = new WeakMap<maplibregl.Map, string>();
 
 const PEDESTRIAN_GLOW_WIDTH_EXPR: maplibregl.ExpressionSpecification = [
   'interpolate',
@@ -152,7 +158,10 @@ const ROUTE_LAYER_Z_ORDER = [
   TRANSIT_WALK2_CORE_LAYER_ID,
   'safe-route-endpoints',
   TRANSIT_STOPS_CIRCLE_LAYER_ID,
-  TRANSIT_STOPS_LABEL_LAYER_ID
+  TRANSIT_STOPS_LABEL_LAYER_ID,
+  SOS_ROUTE_CASING_LAYER_ID,
+  SOS_ROUTE_CORE_LAYER_ID,
+  SOS_TARGET_POINT_LAYER_ID
 ];
 
 function ensureRouteLayerOrder(map: maplibregl.Map): void {
@@ -186,6 +195,7 @@ export function resetRouteRenderCache(map?: maplibregl.Map | null): void {
     lastRouteCoordsSignature.delete(map);
     lastWalk2Signature.delete(map);
     lastTransitSignature.delete(map);
+    lastSosSignature.delete(map);
   }
 }
 
@@ -203,7 +213,10 @@ export function ensureRouteVisibilityAndIcons(map?: maplibregl.Map | null): void
       TRANSIT_ROUTE_CASING_LAYER_ID,
       TRANSIT_ROUTE_CORE_LAYER_ID,
       TRANSIT_STOPS_CIRCLE_LAYER_ID,
-      TRANSIT_STOPS_LABEL_LAYER_ID
+      TRANSIT_STOPS_LABEL_LAYER_ID,
+      SOS_ROUTE_CASING_LAYER_ID,
+      SOS_ROUTE_CORE_LAYER_ID,
+      SOS_TARGET_POINT_LAYER_ID
     ];
     let repaired = false;
     for (const layerId of layersToEnsure) {
@@ -839,6 +852,127 @@ export function renderCombinedTransitRoute(
     map.triggerRepaint();
   } catch (err) {
     console.warn('RouteLayer: Chyba při vykreslení 2. pěšího úseku MHD trasy:', err);
+  }
+}
+
+export function clearSosRouteOverlay(map?: maplibregl.Map | null): void {
+  if (!map || !map.getStyle()) return;
+  if (lastSosSignature.get(map) === 'empty') return;
+  lastSosSignature.set(map, 'empty');
+  try {
+    const emptyFc: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+    const lineSrc = map.getSource(SOS_ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (lineSrc) lineSrc.setData(emptyFc);
+    const ptSrc = map.getSource(SOS_TARGET_POINT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (ptSrc) ptSrc.setData(emptyFc);
+  } catch {
+    // Ignorovat při přechodném stavu mapy
+  }
+}
+
+/**
+ * Zvýrazní nejkratší nouzovou pěší trasu k nejbližšímu Safe Havenu v GPU GeoJSON vrstvách (bez DOM markerů).
+ */
+export function renderSosRouteOverlay(
+  map: maplibregl.Map,
+  coordsRaw: [number, number][],
+  targetPoint?: { lng: number; lat: number; label: string } | null
+): void {
+  if (!map || !map.getStyle()) return;
+  const coords = normalizeRouteCoords(coordsRaw || []);
+  if (coords.length < 2) {
+    clearSosRouteOverlay(map);
+    return;
+  }
+
+  const sig = `${computeSegmentsSignature([coords])}_${targetPoint?.label || ''}`;
+  const hasSrc = Boolean(map.getSource(SOS_ROUTE_SOURCE_ID) && map.getSource(SOS_TARGET_POINT_SOURCE_ID));
+  const needsUpdate = !hasSrc || lastSosSignature.get(map) !== sig;
+  lastSosSignature.set(map, sig);
+
+  const lineFc: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: coords }
+    }]
+  };
+
+  const endCoord = targetPoint ? [targetPoint.lng, targetPoint.lat] : coords[coords.length - 1];
+  const ptFc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: { label: targetPoint?.label || 'Nejbližší Safe Haven' },
+      geometry: { type: 'Point', coordinates: endCoord as [number, number] }
+    }]
+  };
+
+  try {
+    if (needsUpdate) {
+      const lineSrc = map.getSource(SOS_ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (!lineSrc) {
+        map.addSource(SOS_ROUTE_SOURCE_ID, { type: 'geojson', data: lineFc });
+      } else {
+        lineSrc.setData(lineFc);
+      }
+
+      const ptSrc = map.getSource(SOS_TARGET_POINT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (!ptSrc) {
+        map.addSource(SOS_TARGET_POINT_SOURCE_ID, { type: 'geojson', data: ptFc });
+      } else {
+        ptSrc.setData(ptFc);
+      }
+    }
+
+    if (!map.getLayer(SOS_ROUTE_CASING_LAYER_ID)) {
+      map.addLayer({
+        id: SOS_ROUTE_CASING_LAYER_ID,
+        type: 'line',
+        source: SOS_ROUTE_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#ffffff',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 8, 15, 11, 18, 14],
+          'line-opacity': 0.95
+        }
+      });
+    }
+
+    if (!map.getLayer(SOS_ROUTE_CORE_LAYER_ID)) {
+      map.addLayer({
+        id: SOS_ROUTE_CORE_LAYER_ID,
+        type: 'line',
+        source: SOS_ROUTE_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#ef4444',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4.5, 15, 6.5, 18, 8.5],
+          'line-dasharray': [1.6, 1.1],
+          'line-opacity': 1.0
+        }
+      });
+    }
+
+    if (!map.getLayer(SOS_TARGET_POINT_LAYER_ID)) {
+      map.addLayer({
+        id: SOS_TARGET_POINT_LAYER_ID,
+        type: 'circle',
+        source: SOS_TARGET_POINT_SOURCE_ID,
+        paint: {
+          'circle-radius': 9,
+          'circle-color': '#ef4444',
+          'circle-stroke-width': 3,
+          'circle-stroke-color': '#ffffff'
+        }
+      });
+    }
+
+    ensureRouteLayerOrder(map);
+    map.triggerRepaint();
+  } catch (err) {
+    console.warn('RouteLayer: Chyba při vykreslení SOS trasy:', err);
   }
 }
 

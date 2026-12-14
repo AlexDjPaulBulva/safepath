@@ -2,11 +2,18 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './AuthModal';
 import { ParentDashboard } from './ParentDashboard';
 import { ChildCompanion } from './ChildCompanion';
+import { ChildNavigationView } from './ChildNavigationView';
 import { ResetPasswordModal } from './ResetPasswordModal';
 import { SafePassCrisisPortal } from './SafePassCrisisPortal';
 import { useAppStore } from '../store/useAppStore';
+import {
+  ChildRouteUrlParams,
+  clearChildParamsFromUrl,
+  isChildUrlMode,
+  parseChildRouteUrlParams
+} from '../lib/childNavigation';
 
-export type AppMode = 'map' | 'login' | 'parent' | 'child';
+export type AppMode = 'map' | 'login' | 'parent' | 'child' | 'child_nav';
 
 const readStoredMode = (): 'parent' | 'night_girl' => {
   if (typeof window === 'undefined') return 'parent';
@@ -39,7 +46,9 @@ export default function SafePathApp({
     propOnRouteCalculatedRef.current?.(route);
   }, []);
 
-  const [appMode, setAppMode] = useState<AppMode>('login');
+  const [appMode, setAppMode] = useState<AppMode>(() => (isChildUrlMode() ? 'child_nav' : 'login'));
+  const [childNavParams, setChildNavParams] = useState<ChildRouteUrlParams | null>(() => parseChildRouteUrlParams());
+  const [parentSeed, setParentSeed] = useState<ChildRouteUrlParams | null>(null);
   const [initialProfiles, setInitialProfiles] = useState<string[]>(['parent']);
   const [resetCode, setResetCode] = useState<string | null>(null);
   const [safePassCode, setSafePassCode] = useState<string | null>(null);
@@ -48,7 +57,7 @@ export default function SafePathApp({
 
   const { setActiveMode } = useAppStore();
 
-  // Kontrola URL parametrů pro in-app reset hesla nebo SafePass krizový portál (?safepass=...)
+  // Kontrola URL parametrů pro in-app reset hesla, dětskou navigaci nebo SafePass krizový portál
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -59,6 +68,9 @@ export default function SafePathApp({
 
       if (safepass && safepass.trim().length > 0) {
         setSafePassCode(safepass.trim());
+      } else if (mode === 'child') {
+        setChildNavParams(parseChildRouteUrlParams(window.location.search));
+        setAppMode('child_nav');
       } else if (mode === 'resetPassword') {
         if (oobCode && oobCode.trim().length > 0) {
           setResetCode(oobCode.trim());
@@ -167,16 +179,42 @@ export default function SafePathApp({
         <ChildCompanion onBack={() => setAppMode('login')} />
       )}
 
-      {appMode !== 'login' && appMode !== 'child' && (
+      {appMode === 'child_nav' && (
+        <ChildNavigationView
+          routeParams={childNavParams}
+          onReturnToParent={() => {
+            clearChildParamsFromUrl();
+            if (childNavParams) {
+              setParentSeed(childNavParams);
+            }
+            setInitialProfiles(['parent']);
+            setActiveMode('parent');
+            setAppMode('parent');
+          }}
+        />
+      )}
+
+      {appMode !== 'login' && appMode !== 'child' && appMode !== 'child_nav' && (
         <ParentDashboard
           isPublic={true}
           initialProfiles={initialProfiles}
+          initialChildSeed={parentSeed}
           onBackToMenu={() => setAppMode('login')}
           onLoginClick={() => setAppMode('login')}
           routeData={currentRouteData}
           currentRouteData={currentRouteData}
           currentRoute={currentRouteData}
           onRouteCalculated={handleRouteCalculated}
+          onOpenChildPreview={(shareUrl) => {
+            try {
+              const u = new URL(shareUrl);
+              window.history.pushState({}, document.title, u.toString());
+              setChildNavParams(parseChildRouteUrlParams(u.search));
+              setAppMode('child_nav');
+            } catch (err) {
+              console.warn('Nelze otevřít dětský náhled:', err);
+            }
+          }}
         />
       )}
     </div>

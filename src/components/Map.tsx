@@ -5,6 +5,7 @@ import * as turf from '@turf/turf';
 import polyline from '@mapbox/polyline';
 
 import staticSafetyData from '../data/pragueStaticSafety.json';
+import { PRAGUE_SAFE_HAVENS, SafeHavenPOI, getSafeHavenTypeLabel } from '../data/safe-havens-poi';
 import { useAppStore } from '../store/useAppStore';
 import { subscribeToChildSession, ChildSessionData } from '../lib/liveSync';
 import { RouteResult, getPointAlongRoute } from '../lib/routing';
@@ -22,6 +23,8 @@ import {
   renderRoute,
   renderCombinedTransitRoute,
   clearTransitRouteOverlay,
+  renderSosRouteOverlay,
+  clearSosRouteOverlay,
   normalizeRouteCoords,
   stopRouteBreathing,
   scheduleRouteBreathing,
@@ -36,15 +39,18 @@ import {
   MAP_ATTRIBUTION_OPTIONS,
   OPTIMAL_MAP_MAX_ZOOM,
   HAZARDS_LAYER_ID,
+  ROUTE_SAFE_HAVENS_LAYER_ID,
   CORRIDOR_POINTS_LAYER_ID,
   LIVE_ENTITIES_LAYER_ID,
   LiveEntityPoint,
+  RouteSafeHavenPoint,
   getOptimalMapOptions,
   isBaseStyleIntact,
   ensureBaseStyleAndLayers,
   updateCrossingsOverlayData,
   getAllPragueHazards,
   updateHazardsOverlayLayer,
+  updateRouteSafeHavensLayer,
   updateCorridorPointsLayer,
   updateLiveEntitiesLayer,
   buildHazardPopupHtml,
@@ -122,6 +128,9 @@ export interface MapEngineProps {
     battery?: number;
   } | null;
   isSosActive?: boolean;
+  sosRouteCoords?: [number, number][] | null;
+  sosTargetHaven?: SafeHavenPOI | null;
+  isChildView?: boolean;
   focusFeatureTrigger?: { featureType: 'camera' | 'traffic_light' | 'school' | 'hazard'; timestamp: number } | null;
   onFocusFeature?: (featureType: 'camera' | 'traffic_light' | 'school' | 'hazard') => void;
 }
@@ -199,6 +208,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   }
   const corridorFeaturesRef = useRef<CorridorFeatureItem[]>([]);
   const corridorGeoFeaturesRef = useRef<Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }>>([]);
+  const routeSafeHavensRef = useRef<RouteSafeHavenPoint[]>([]);
+  const sosOverlayRef = useRef<{ coords: [number, number][]; haven: SafeHavenPOI | null }>({ coords: [], haven: null });
   const liveEntitiesRef = useRef<LiveEntityPoint[]>([]);
   const transitOverlayRef = useRef<{
     travelMode?: 'walk' | 'transit';
@@ -660,10 +671,12 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     };
 
     bindInteractiveCursor(HAZARDS_LAYER_ID);
+    bindInteractiveCursor(ROUTE_SAFE_HAVENS_LAYER_ID);
     bindInteractiveCursor(CORRIDOR_POINTS_LAYER_ID);
     bindInteractiveCursor(LIVE_ENTITIES_LAYER_ID);
 
     map.on('click', HAZARDS_LAYER_ID, openHazardPopup);
+    map.on('click', ROUTE_SAFE_HAVENS_LAYER_ID, openGeoFeaturePopup);
     map.on('click', CORRIDOR_POINTS_LAYER_ID, openGeoFeaturePopup);
     map.on('click', LIVE_ENTITIES_LAYER_ID, openGeoFeaturePopup);
 
@@ -673,11 +686,21 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
       updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+      updateRouteSafeHavensLayer(map, routeSafeHavensRef.current);
       updateCorridorPointsLayer(map, corridorGeoFeaturesRef.current);
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       syncRouteLayersOnMap(map, false);
+      if (sosOverlayRef.current.coords.length >= 2) {
+        renderSosRouteOverlay(
+          map,
+          sosOverlayRef.current.coords,
+          sosOverlayRef.current.haven
+            ? { lng: sosOverlayRef.current.haven.coords[1], lat: sosOverlayRef.current.haven.coords[0], label: sosOverlayRef.current.haven.name }
+            : null
+        );
+      }
       setIsMapLoaded(true);
     });
 
@@ -686,11 +709,21 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
       updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+      updateRouteSafeHavensLayer(map, routeSafeHavensRef.current);
       updateCorridorPointsLayer(map, corridorGeoFeaturesRef.current);
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
       stopRouteBreathing(map);
       drawFastestRoute(map);
       syncRouteLayersOnMap(map, false);
+      if (sosOverlayRef.current.coords.length >= 2) {
+        renderSosRouteOverlay(
+          map,
+          sosOverlayRef.current.coords,
+          sosOverlayRef.current.haven
+            ? { lng: sosOverlayRef.current.haven.coords[1], lat: sosOverlayRef.current.haven.coords[0], label: sosOverlayRef.current.haven.name }
+            : null
+        );
+      }
     });
 
     // Ochrana stylu a vrstev trasy při změnách styledata (pouze pokud chybí základní vrstva – neopakuje se v cyklu)
@@ -963,9 +996,12 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
 
     // Kontejner mapy je na desktopu již vpravo od levého panelu (flex-1), proto nepoužíváme dvojitý levý offset
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+    const mobileBottomSheetPx = typeof window !== 'undefined' && !isDesktop
+      ? (props.isChildView ? 145 : Math.round(Math.min(245, Math.max(180, window.innerHeight * 0.28))) + 56)
+      : 0;
     const fitPadding = isDesktop
       ? { top: 110, bottom: 140, left: 85, right: 120 }
-      : { top: 95, bottom: 205, left: 60, right: 75 };
+      : { top: props.isChildView ? 145 : 88, bottom: mobileBottomSheetPx, left: 48, right: 56 };
 
     // Sestavení ohraničujícího obdélníku zahrnujícího celou trasu i markery • START a • CÍL
     const bounds = new maplibregl.LngLatBounds();
@@ -1010,6 +1046,42 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       duration: 550
     });
   }, [validCoords, isMapLoaded, isMultiLegTransit, props.transitRoute, props.startPoint, props.endPoint]);
+
+  // Vykreslení a zarámování nouzové SOS trasy do nejbližšího Safe Havenu
+  useEffect(() => {
+    const normalizedSos = normalizeRouteCoords(props.sosRouteCoords || []);
+    sosOverlayRef.current = { coords: normalizedSos, haven: props.sosTargetHaven || null };
+    const map = mapRef.current;
+    if (!map || !isMapLoaded) return;
+
+    if (normalizedSos.length >= 2) {
+      const targetPt = props.sosTargetHaven
+        ? {
+            lng: props.sosTargetHaven.coords[1],
+            lat: props.sosTargetHaven.coords[0],
+            label: props.sosTargetHaven.name
+          }
+        : null;
+      renderSosRouteOverlay(map, normalizedSos, targetPt);
+
+      const bounds = new maplibregl.LngLatBounds();
+      normalizedSos.forEach((c) => bounds.extend(c));
+      if (targetPt) bounds.extend([targetPt.lng, targetPt.lat]);
+      const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+      const mobileBottom = typeof window !== 'undefined' && !isDesktop
+        ? (props.isChildView ? 145 : Math.round(Math.min(245, Math.max(180, window.innerHeight * 0.28))) + 56)
+        : 120;
+      map.fitBounds(bounds, {
+        padding: isDesktop
+          ? { top: 120, bottom: 130, left: 80, right: 110 }
+          : { top: 150, bottom: mobileBottom, left: 48, right: 56 },
+        maxZoom: 16.5,
+        duration: 500
+      });
+    } else {
+      clearSosRouteOverlay(map);
+    }
+  }, [props.sosRouteCoords, props.sosTargetHaven, props.isChildView, isMapLoaded]);
 
   // Synchronizace viditelnosti vrstvy červených vykřičníků (incidenty a kolizní místa)
   useEffect(() => {
@@ -1130,8 +1202,10 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     const map = mapRef.current;
 
     if (!validCoords || validCoords.length < 2) {
+      routeSafeHavensRef.current = [];
       if (map && map.getStyle()) {
         updateCorridorPointsLayer(map, []);
+        updateRouteSafeHavensLayer(map, []);
       }
       setActiveSafetyStats({
         camerasCount: 0,
@@ -1225,16 +1299,110 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
 
     // 5. Rozdělení kategorií
     const cameras = corridorPoints.filter((p: any) => p.type === 'camera' || p.type === 'mks' || String(p.name || '').toLowerCase().includes('kamera'));
-    const havens = corridorPoints.filter((p: any) => p.type === 'safe_haven' || p.type === 'haven');
     const schools = corridorPoints.filter((p: any) => p.type === 'school');
-    const crossings = corridorPoints.filter((p: any) => !cameras.includes(p) && !havens.includes(p) && !schools.includes(p));
+    const crossings = corridorPoints.filter((p: any) => !cameras.includes(p) && p.type !== 'safe_haven' && p.type !== 'haven' && !schools.includes(p));
 
-    // Synchronizace se Sidebarem (včetně reálného počtu rizik v okolí trasy)
+    // 5b. Vyfiltrování 2–3 nejbližších Safe Havens v okruhu do 250 m od aktivní trasy pro dedikovanou GPU WebGL vrstvu modrozelených štítů
+    const unifiedHavenCandidates: Array<{
+      id: string;
+      name: string;
+      address: string;
+      lat: number;
+      lng: number;
+      categoryLabel: string;
+      is247: boolean;
+      phone?: string;
+    }> = PRAGUE_SAFE_HAVENS.map((h) => ({
+      id: h.id,
+      name: h.name,
+      address: h.address,
+      lat: h.coords[0],
+      lng: h.coords[1],
+      categoryLabel: getSafeHavenTypeLabel(h.type),
+      is247: h.is247,
+      phone: h.phone
+    }));
+
+    if (Array.isArray(props.safeHavens)) {
+      for (const h of props.safeHavens) {
+        const dup = unifiedHavenCandidates.some(
+          (ex) => Math.hypot(ex.lat - h.lat, ex.lng - h.lng) < 0.00025
+        );
+        if (!dup && Number.isFinite(h.lat) && Number.isFinite(h.lng)) {
+          unifiedHavenCandidates.push({
+            id: `osm_haven_${h.id}`,
+            name: h.name,
+            address: 'Praha',
+            lat: h.lat,
+            lng: h.lng,
+            categoryLabel: h.type === 'pharmacy' ? 'Lékárna' : h.type === 'police' ? 'Policie' : 'Bezpečný bod',
+            is247: Boolean(h.is247),
+            phone: h.phone
+          });
+        }
+      }
+    }
+
+    const havenWithDist: Array<{ item: typeof unifiedHavenCandidates[number]; distanceMeters: number }> = [];
+    for (const h of unifiedHavenCandidates) {
+      if (
+        h.lng < minLng - hPadLng ||
+        h.lng > maxLng + hPadLng ||
+        h.lat < minLat - hPadLat ||
+        h.lat > maxLat + hPadLat
+      ) {
+        continue;
+      }
+      try {
+        const dMeters = Math.round(turf.pointToLineDistance(turf.point([h.lng, h.lat]), routeLine, { units: 'meters' }));
+        if (dMeters <= 250) {
+          havenWithDist.push({ item: h, distanceMeters: dMeters });
+        }
+      } catch {
+        // Ignorovat neplatnou geometrii
+      }
+    }
+
+    havenWithDist.sort((a, b) => a.distanceMeters - b.distanceMeters);
+    const nearestRouteHavens: RouteSafeHavenPoint[] = havenWithDist.slice(0, 3).map(({ item, distanceMeters }) => ({
+      id: item.id,
+      name: item.name,
+      address: item.address,
+      distanceMeters,
+      lng: item.lng,
+      lat: item.lat,
+      categoryLabel: item.categoryLabel,
+      is247: item.is247,
+      phone: item.phone,
+      popupHtml: `
+        <div style="font-family: sans-serif; color: #0f172a; padding: 3px; font-size: 12px; line-height: 1.35;">
+          <div style="font-weight: 800; color: #0f766e; display: flex; align-items: center; gap: 4px; margin-bottom: 3px;">
+            <span>🛡️</span>
+            <span>${item.name}</span>
+          </div>
+          <div style="color: #334155; font-size: 11px;">${item.address}</div>
+          <div style="margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+            <span style="background: #ccfbf1; color: #0f766e; font-weight: 700; font-size: 10px; padding: 1px 6px; border-radius: 999px;">
+              ${distanceMeters} m od trasy
+            </span>
+            <span style="color: #475569; font-size: 10px; font-weight: 600;">
+              ${item.categoryLabel}
+            </span>
+          </div>
+        </div>
+      `
+    }));
+    routeSafeHavensRef.current = nearestRouteHavens;
+    if (map && map.getStyle()) {
+      updateRouteSafeHavensLayer(map, nearestRouteHavens);
+    }
+
+    // Synchronizace se Sidebarem (včetně reálného počtu rizik a Safe Havens v okolí trasy)
     setActiveSafetyStats({
       camerasCount: cameras.length,
       crossingsCount: crossings.length,
       hazardsCount: nearbyHazards.length,
-      havensCount: havens.length
+      havensCount: nearestRouteHavens.length
     });
 
     // Registrace okolních rizik do corridorFeaturesRef pro proklik z levého panelu (červené vykřičníky kreslí vrstva hazards-incidents-layer)
@@ -1261,10 +1429,10 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     const geoFeatures: Array<{ lng: number; lat: number; category: 'camera' | 'haven' | 'school' | 'traffic_light'; bearing?: number; popupHtml: string }> = [];
 
     corridorPoints.forEach((pt: any) => {
+      if (pt.type === 'safe_haven' || pt.type === 'haven') return;
       const pLng = Number(pt.lng ?? pt.longitude ?? pt.lon);
       const pLat = Number(pt.lat ?? pt.latitude);
       const isCam = cameras.includes(pt);
-      const isHaven = havens.includes(pt);
       const isSchool = schools.includes(pt);
 
       let category: 'camera' | 'haven' | 'school' | 'traffic_light' = 'traffic_light';
@@ -1275,9 +1443,6 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         category = 'camera';
         bearing = getCameraAzimuth({ lat: pLat, lng: pLng, direction: pt.direction }, validCoords);
         popupContent = `<div class="p-1 text-xs"><b class="text-sky-600">📹 ${pt.name || 'Dohledová MKS kamera'}</b><div class="text-slate-500 text-[11px] mt-0.5">Pod dohledem PČR / Městské policie</div></div>`;
-      } else if (isHaven) {
-        category = 'haven';
-        popupContent = `<div class="p-1 text-xs"><b class="text-rose-600">🛡️ Safe Haven: ${pt.name || 'Nouzový úkryt'}</b><div class="text-slate-500 text-[11px] mt-0.5">${pt.description || 'Ověřené bezpečné místo pro dítě'}</div></div>`;
       } else if (isSchool) {
         category = 'school';
         popupContent = `<div class="p-1 text-xs"><b class="text-indigo-600">🎒 Školní zóna: ${pt.name || 'ZŠ'}</b><div class="text-slate-500 text-[11px] mt-0.5">${pt.description || 'Chráněný koridor pro školáky (IPR Praha)'}</div></div>`;
@@ -1664,7 +1829,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       )}
 
       {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování + DEV FPS ukazatel */}
-      {isParentMode && (
+      {isParentMode && !props.isChildView && (
         <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2">
           <div className="flex items-center gap-2 bg-slate-900/95 border border-slate-700/90 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
             {(() => {
