@@ -38,6 +38,7 @@ import { useMotionAnomaly } from '../hooks/useMotionAnomaly';
 import { MotionAnomalyModals } from './MotionAnomalyModals';
 import { GeolocationPermissionModal } from './GeolocationPermissionModal';
 import { SafePassModal } from './SafePassModal';
+import { OnboardingModal, ONBOARDING_STORAGE_KEY } from './OnboardingModal';
 
 const modeLayerConfig: Record<string, { cameras: boolean; lights: boolean; havens: boolean; incidents: boolean; zones: boolean; localDataOnly: boolean }> = {
   parent: { cameras: true, lights: true, havens: true, incidents: true, zones: false, localDataOnly: true },
@@ -98,6 +99,14 @@ export function ParentDashboard({
   const childSession = useAppStore((state) => state.childSession);
   const storeChildLocation = useAppStore((state) => state.childLocation);
   const [isSafePassModalOpen, setIsSafePassModalOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== 'true';
+    } catch {
+      return false;
+    }
+  });
   const [showPwaTip, setShowPwaTip] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     return localStorage.getItem('safepath_pwa_tip_dismissed') !== 'true';
@@ -1422,6 +1431,7 @@ export function ParentDashboard({
           nightModeSetting={nightModeSetting}
           onToggleNightMode={handleToggleNightMode}
           onOpenChildPreview={onOpenChildPreview}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
           argumentsText={argumentsText}
           layers={layers}
           onToggleLayer={toggleLayer}
@@ -1570,19 +1580,6 @@ export function ParentDashboard({
             }
           }}
         />
-
-        {isNightMode && !activeSafeHaven && (
-          <div className="hidden md:flex absolute top-11 left-3 z-[400] pointer-events-auto">
-            <button
-              type="button"
-              onClick={handleToggleNightMode}
-              className="px-3 py-1 rounded-full bg-indigo-950/95 hover:bg-indigo-900 border border-indigo-400/60 text-indigo-100 text-[11px] font-bold shadow-md flex items-center gap-1.5 transition-colors"
-              title="Kliknutím přepnete noční bezpečnostní režim pro testování"
-            >
-              <span>🌙 Noční režim: upřednostňuji osvětlené třídy a MHD</span>
-            </button>
-          </div>
-        )}
 
         {isRoutingLoading && startPoint && endPoint && (
            <div className="hidden md:block absolute top-16 right-16 z-50 bg-slate-900/95 px-4 py-2 rounded-full text-emerald-400 text-xs font-bold animate-pulse border border-emerald-500">
@@ -1802,6 +1799,12 @@ export function ParentDashboard({
             onClose={() => setIsSafePassModalOpen(false)}
           />
         )}
+
+        {/* 3krokový úvodní průvodce aplikací */}
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => setIsOnboardingOpen(false)}
+        />
       </div>
     </div>
   );

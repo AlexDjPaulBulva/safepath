@@ -10,6 +10,8 @@ import { PrivacyModal } from './PrivacyModal';
 import { terminateChildNavigation, dispatchRouteToChild } from '../lib/liveSync';
 import { buildChildShareUrl } from '../lib/childNavigation';
 import { useAppStore } from '../store/useAppStore';
+import { PwaInstallBanner } from './PwaInstallBanner';
+import { getStoredParentPin, setStoredParentPin } from '../lib/parentPin';
 
 export type RouteStats = RouteResult;
 
@@ -58,6 +60,7 @@ interface SidebarProps {
   nightModeSetting?: 'auto' | 'night' | 'day';
   onToggleNightMode?: () => void;
   onOpenChildPreview?: (shareUrl: string) => void;
+  onOpenOnboarding?: () => void;
 }
 
 export const RouteSafetyBenefits = React.memo(function RouteSafetyBenefits() {
@@ -397,7 +400,7 @@ export const Sidebar = React.memo(function Sidebar({
   userLocation = null, onRecenterGps, onRouteCalculated,
   travelMode = 'transit', onChangeTravelMode, transitRoute = null, safetyRecommendation = null,
   startPointCoords = null, endPointCoords = null,
-  isNightMode = false, nightModeSetting = 'auto', onToggleNightMode, onOpenChildPreview
+  isNightMode = false, nightModeSetting = 'auto', onToggleNightMode, onOpenChildPreview, onOpenOnboarding
 }: SidebarProps) {
   const handleSelectStartCoords = onSelectStartCoords || onSelectStart;
   const handleSelectEndCoords = onSelectEndCoords || onSelectEnd;
@@ -433,6 +436,12 @@ export const Sidebar = React.memo(function Sidebar({
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [manualChildCode, setManualChildCode] = useState('');
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState('');
+  const [feedbackCopied, setFeedbackCopied] = useState(false);
+  const [isPinEditing, setIsPinEditing] = useState(false);
+  const [pinDraft, setPinDraft] = useState(() => getStoredParentPin());
+  const [pinFeedback, setPinFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const storePairedCode = useAppStore((state) => state.pairedChildCode);
   const selectedChildCode = storePairedCode || (typeof window !== 'undefined' ? localStorage.getItem('safepath_paired_child_code') : null);
@@ -749,12 +758,31 @@ export const Sidebar = React.memo(function Sidebar({
 
           {/* Fixní záhlaví pro desktop / expanded */}
           <div className="shrink-0 mb-3 max-md:hidden">
-            <div className="mb-2.5">
-              <h1 className="text-xl font-black tracking-tight text-white flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                SafePath
-              </h1>
-              <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">Rodičovský dispečink</p>
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src="/icons/icon-192.png"
+                  alt="SafePath logo"
+                  className="w-8 h-8 rounded-lg border border-slate-700/80 object-cover shrink-0 shadow-sm"
+                />
+                <div className="min-w-0">
+                  <h1 className="text-xl font-black tracking-tight text-white leading-tight">
+                    SafePath
+                  </h1>
+                  <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">Rodičovský dispečink</p>
+                </div>
+              </div>
+              {onOpenOnboarding && (
+                <button
+                  type="button"
+                  onClick={onOpenOnboarding}
+                  title="Otevřít úvodní návod"
+                  aria-label="Otevřít úvodní návod"
+                  className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-extrabold flex items-center justify-center transition-colors shrink-0"
+                >
+                  ?
+                </button>
+              )}
             </div>
           </div>
 
@@ -1136,12 +1164,80 @@ export const Sidebar = React.memo(function Sidebar({
               </div>
             )}
 
+            {/* Nastavení rodičovského PINu pro Dětský režim */}
+            <div className="mt-3 p-3 rounded-xl bg-slate-800/55 border border-slate-700/80 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                    <span>🔐</span>
+                    <span>Rodičovský PIN (Dětský režim)</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    Aktuální PIN pro odemčení: <span className="font-mono font-bold text-slate-200">{getStoredParentPin()}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinDraft(getStoredParentPin());
+                    setPinFeedback(null);
+                    setIsPinEditing((prev) => !prev);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-200 shrink-0 transition-colors"
+                >
+                  {isPinEditing ? 'Zrušit' : 'Změnit PIN'}
+                </button>
+              </div>
+
+              {isPinEditing && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const cleaned = pinDraft.trim();
+                    if (!setStoredParentPin(cleaned)) {
+                      setPinFeedback({ type: 'err', text: 'Zadejte přesně 4 číslice (0–9).' });
+                      return;
+                    }
+                    setPinFeedback({ type: 'ok', text: `✓ PIN uložen (${cleaned}).` });
+                    setIsPinEditing(false);
+                  }}
+                  className="flex items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pinDraft}
+                    onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="4 číslice"
+                    aria-label="Nový 4místný rodičovský PIN"
+                    className="w-24 bg-slate-950 border border-slate-600 rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-white tracking-widest text-center"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold border border-emerald-400 transition-colors"
+                  >
+                    Uložit PIN
+                  </button>
+                </form>
+              )}
+
+              {pinFeedback && (
+                <div className={`text-[11px] font-semibold ${pinFeedback.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {pinFeedback.text}
+                </div>
+              )}
+            </div>
+
+            {/* Nápověda k instalaci PWA na plochu telefonu */}
+            <PwaInstallBanner />
+
             {/* Posílený právní disclaimer a GDPR zápatí */}
             <div className="mt-4 pt-3.5 border-t border-slate-800/90 text-left">
               <p className="text-[10px] text-slate-400 leading-relaxed mb-2">
                 Aplikace SafePath poskytuje doporučené koridory na základě dostupných městských dat. Trasa má orientační charakter a nenahrazuje dohled rodičů ani pravidla silničního provozu.
               </p>
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setIsPrivacyModalOpen(true)}
@@ -1150,7 +1246,27 @@ export const Sidebar = React.memo(function Sidebar({
                   <span>🛡️</span>
                   <span>Ochrana soukromí (GDPR)</span>
                 </button>
-                <span className="text-[10px] text-slate-500 font-mono">Minimalizace dat</span>
+                <div className="flex items-center gap-2.5">
+                  {onOpenOnboarding && (
+                    <button
+                      type="button"
+                      onClick={onOpenOnboarding}
+                      className="md:hidden text-[11px] font-bold text-slate-300 hover:text-white underline"
+                    >
+                      ? Návod
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedbackCopied(false);
+                      setIsFeedbackModalOpen(true);
+                    }}
+                    className="text-[11px] font-bold text-sky-400 hover:text-sky-300 underline transition-colors"
+                  >
+                    Nahlásit chybu / Zpětná vazba
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1276,6 +1392,79 @@ export const Sidebar = React.memo(function Sidebar({
                 <div className="text-xs text-emerald-400 font-bold">✓ Trasa odeslána na spárované zařízení.</div>
               )}
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal zpětné vazby pro testery */}
+      {isFeedbackModalOpen && (
+        <div
+          className="fixed inset-0 z-[10003] bg-slate-950/85 flex items-center justify-center p-4 pointer-events-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nahlásit chybu nebo zpětnou vazbu"
+          onClick={() => setIsFeedbackModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <span>💬</span>
+                  <span>Nahlásit chybu / Zpětná vazba</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Pomozte nám vylepšit SafePath pro rodiče i děti. Popište situaci nebo návrh na úpravu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFeedbackModalOpen(false)}
+                className="text-slate-400 hover:text-white px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold"
+                aria-label="Zavřít modal zpětné vazby"
+              >
+                ✕
+              </button>
+            </div>
+
+            <textarea
+              rows={4}
+              value={feedbackText}
+              onChange={(e) => {
+                setFeedbackText(e.target.value);
+                setFeedbackCopied(false);
+              }}
+              placeholder="Např. Co se stalo, jakou trasu jste testovali a na jakém zařízení..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={`mailto:?subject=${encodeURIComponent('SafePath – zpětná vazba')}&body=${encodeURIComponent(
+                  `${feedbackText.trim() || 'Zpětná vazba k aplikaci SafePath:'}\n\n---\nTrasa: ${startPointName || '-'} → ${endPointName || '-'}\nRežim: ${travelMode}`
+                )}`}
+                className="flex-1 min-w-[160px] py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold border border-emerald-400 text-center transition-colors"
+              >
+                ✉️ Otevřít v e-mailu
+              </a>
+              <button
+                type="button"
+                onClick={async () => {
+                  const summary = `SafePath – zpětná vazba\n${feedbackText.trim() || '(prázdný text)'}\nTrasa: ${startPointName || '-'} → ${endPointName || '-'} (${travelMode})`;
+                  try {
+                    await navigator.clipboard.writeText(summary);
+                  } catch {
+                    // Ignorovat chybu schránky
+                  }
+                  setFeedbackCopied(true);
+                }}
+                className="py-2.5 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold transition-colors"
+              >
+                {feedbackCopied ? '✓ Zkopírováno' : '📋 Zkopírovat text'}
+              </button>
+            </div>
           </div>
         </div>
       )}

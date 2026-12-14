@@ -11,6 +11,7 @@ interface SafeHavenButtonProps {
   activeHaven: SafeHavenPOI | null;
   onCancelHaven: () => void;
   extraHavens?: SafeHavenFeature[];
+  className?: string;
 }
 
 export function SafeHavenButton({
@@ -18,7 +19,8 @@ export function SafeHavenButton({
   onNavigateToHaven,
   activeHaven,
   onCancelHaven,
-  extraHavens = []
+  extraHavens = [],
+  className = ''
 }: SafeHavenButtonProps) {
   const [isSearching, setIsSearching] = useState(false);
 
@@ -100,12 +102,12 @@ export function SafeHavenButton({
   };
 
   return (
-    <div className="relative">
+    <div className={`relative ${className}`}>
       <motion.button
         whileHover={{ scale: 1.05 }}
         whileTap={{ scale: 0.95 }}
         onClick={handleFindNearestHaven}
-        className={`flex items-center gap-2 max-sm:gap-1.5 px-4 py-3 max-sm:px-3 max-sm:py-2 rounded-2xl font-bold shadow-2xl transition-all duration-300 border-2 ${
+        className={`flex items-center justify-center gap-2 max-sm:gap-1.5 px-4 py-3 max-sm:px-3 max-sm:py-2 rounded-2xl font-bold shadow-2xl transition-all duration-300 border-2 w-full ${
           activeHaven
             ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-300 shadow-[0_0_30px_rgba(245,158,11,0.6)] animate-pulse'
             : 'bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white border-red-400 shadow-[0_0_25px_rgba(239,68,68,0.5)]'

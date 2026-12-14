@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence } from 'framer-motion';
 import { Map, MapErrorBoundary, MapErrorFallback } from './Map';
 import { SafeHavenButton, SafeHavenBanner } from './SafeHavenButton';
+import { ParentPinModal } from './ParentPinModal';
 import { SafeHavenPOI } from '../data/safe-havens-poi';
 import { fetchOSRMRoute, RouteResult } from '../lib/routing';
 import { calculateTransitRoute, TransitRouteResult } from '../lib/transitRouting';
@@ -31,6 +32,7 @@ export function ChildNavigationView({
   const [routeError, setRouteError] = useState<string | null>(null);
   const [activeStepIndex, setActiveStepIndex] = useState<number>(0);
   const [arrivedConfirmed, setArrivedConfirmed] = useState<boolean>(false);
+  const [isPinModalOpen, setIsPinModalOpen] = useState<boolean>(false);
 
   const [safetyNodes, setSafetyNodes] = useState<any[]>([]);
   const [osmCameras, setOsmCameras] = useState<OSMSurveillanceFeature[]>([]);
@@ -87,11 +89,17 @@ export function ChildNavigationView({
     setArrivedConfirmed(false);
   }, [routeParams]);
 
-  // Nastavení výšky spodního doku pro čisté umístění mapových prvků nad panelem
+  // Nastavení výšky spodního doku pro čisté umístění mapových prvků nad panelem (i při rozvržení < 420 px)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    document.documentElement.style.setProperty('--bottom-sheet-height', '118px');
+    const syncDockHeight = () => {
+      const h = window.innerWidth < 420 ? '168px' : '118px';
+      document.documentElement.style.setProperty('--bottom-sheet-height', h);
+    };
+    syncDockHeight();
+    window.addEventListener('resize', syncDockHeight);
     return () => {
+      window.removeEventListener('resize', syncDockHeight);
       document.documentElement.style.setProperty('--bottom-sheet-height', '0px');
     };
   }, []);
@@ -488,16 +496,17 @@ export function ChildNavigationView({
               </button>
             </div>
           ) : (
-            <div className="w-full flex items-stretch gap-2">
+            <div className="w-full flex flex-col min-[420px]:flex-row items-stretch gap-2">
               <button
                 type="button"
                 onClick={handleConfirmArrival}
-                className="flex-1 min-w-0 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-3 px-2.5 sm:px-4 rounded-2xl text-xs sm:text-base shadow-2xl border-2 border-emerald-400 flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                className="flex-1 min-w-0 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-3 px-3 sm:px-4 rounded-2xl text-sm sm:text-base shadow-2xl border-2 border-emerald-400 flex items-center justify-center gap-1.5 active:scale-[0.98]"
               >
                 <span>Jsem bezpečně v cíli ✓</span>
               </button>
-              <div className="shrink-0 flex items-center">
+              <div className="w-full min-[420px]:w-auto shrink-0 flex items-center">
                 <SafeHavenButton
+                  className="w-full min-[420px]:w-auto"
                   currentLocation={userLocation ?? startPoint}
                   onNavigateToHaven={handleNavigateToHaven}
                   activeHaven={activeSafeHaven?.haven ?? null}
@@ -510,13 +519,23 @@ export function ChildNavigationView({
 
           <button
             type="button"
-            onClick={onReturnToParent}
-            className="px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white transition-colors shadow"
+            onClick={() => setIsPinModalOpen(true)}
+            className="px-3.5 py-1.5 rounded-full bg-slate-900/95 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white transition-colors shadow"
           >
-            ← Zpět do rodičovského režimu
+            🔐 ← Zpět do rodičovského režimu
           </button>
         </div>
       </div>
+
+      {/* Ochranný rodičovský PIN pro opuštění Dětského režimu */}
+      <ParentPinModal
+        isOpen={isPinModalOpen}
+        onUnlock={() => {
+          setIsPinModalOpen(false);
+          onReturnToParent();
+        }}
+        onClose={() => setIsPinModalOpen(false)}
+      />
     </div>
   );
 }

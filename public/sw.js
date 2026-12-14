@@ -3,10 +3,10 @@ const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/favicon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/icons/icon-maskable-512.png',
-  '/icons/icon.svg'
+  '/icons/icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,10 +55,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Pouze statické soubory vlastního shellu (assets, ikony, manifest)
+  // Pouze statické soubory vlastního shellu (assets, ikony, manifest, favicon)
   const isStaticAsset =
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/icons/') ||
+    url.pathname === '/favicon.png' ||
     url.pathname === '/manifest.webmanifest';
 
   if (!isStaticAsset) return;

@@ -317,6 +317,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const onToastRef = useRef(props.onToast);
   const onSelectStartRef = useRef(props.onSelectStart);
   const onSelectEndRef = useRef(props.onSelectEnd);
+  const isChildViewRef = useRef(Boolean(props.isChildView));
+  isChildViewRef.current = Boolean(props.isChildView);
 
   const prevStartKeyRef = useRef<string | null>(null);
   const prevEndKeyRef = useRef<string | null>(null);
@@ -517,9 +519,9 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     minWalkingSpeedMps: 0.5
   });
 
-  // Lehký DEV ukazatel FPS aktualizovaný přímo přes DOM ref bez jakýchkoli React re-renderů
+  // Lehký DEV ukazatel FPS aktualizovaný přímo přes DOM ref bez jakýchkoli React re-renderů (v produkci zcela vypnuto)
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (import.meta.env.PROD || !import.meta.env.DEV) return;
     let rafId = 0;
     let frameCount = 0;
     let lastTime = performance.now();
@@ -788,14 +790,17 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       () => startPointRef.current,
       () => endPointRef.current,
       (pt) => {
+        if (isChildViewRef.current) return;
         startPointRef.current = { lat: pt.lat, lng: pt.lng };
         onSelectStartRef.current?.(pt.lat, pt.lng);
       },
       (pt) => {
+        if (isChildViewRef.current) return;
         endPointRef.current = { lat: pt.lat, lng: pt.lng };
         onSelectEndRef.current?.(pt.lat, pt.lng);
       },
       (pt) => {
+        if (isChildViewRef.current) return;
         endPointRef.current = null;
         startPointRef.current = { lat: pt.lat, lng: pt.lng };
         setEndPointRef.current?.(null);
@@ -1924,7 +1929,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
               </button>
             )}
           </div>
-          {import.meta.env.DEV && (
+          {!import.meta.env.PROD && import.meta.env.DEV && (
             <div
               ref={fpsBadgeRef}
               className="bg-slate-900/95 border border-slate-700/90 px-2 py-1 rounded-full shadow-md text-[10px] font-mono font-bold text-emerald-400 select-none"
