@@ -509,22 +509,34 @@ export const Sidebar = React.memo(function Sidebar({
   };
 
   const touchStartY = useRef<number | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
 
-  // Synchronizace CSS proměnné --bottom-sheet-height (~28 % výšky mobilu) pro čisté odsazení SOS, GPS a atribuce
+  // Synchronizace CSS proměnné --bottom-sheet-height podle skutečné výšky sbaleného Bottom Sheetu (`h-auto`)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const updateHeight = () => {
       if (window.innerWidth >= 768) {
         document.documentElement.style.setProperty('--bottom-sheet-height', '0px');
-      } else {
-        const collapsedPx = Math.round(Math.min(228, Math.max(178, window.innerHeight * 0.28)));
-        document.documentElement.style.setProperty('--bottom-sheet-height', `${collapsedPx}px`);
+      } else if (sheetState === 'collapsed') {
+        const measured = asideRef.current?.offsetHeight;
+        const heightPx = measured && measured > 60
+          ? measured
+          : Math.round(Math.min(200, Math.max(138, window.innerHeight * 0.24)));
+        document.documentElement.style.setProperty('--bottom-sheet-height', `${heightPx}px`);
       }
     };
     updateHeight();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && asideRef.current) {
+      observer = new ResizeObserver(updateHeight);
+      observer.observe(asideRef.current);
+    }
     window.addEventListener('resize', updateHeight);
-    return () => window.removeEventListener('resize', updateHeight);
-  }, [sheetState]);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateHeight);
+    };
+  }, [sheetState, routeA, transitRoute, isNightMode]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartY.current = e.touches[0].clientY;
@@ -562,27 +574,30 @@ export const Sidebar = React.memo(function Sidebar({
       )}
 
       <aside 
+        ref={asideRef}
         style={{
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)'
+          paddingBottom: sheetState === 'collapsed'
+            ? 'calc(1rem + env(safe-area-inset-bottom, 0px))'
+            : 'env(safe-area-inset-bottom, 0px)'
         }}
         className={`
           w-full md:w-96 md:max-w-md bg-slate-900 border-slate-700/60 shadow-2xl flex flex-col pointer-events-auto z-30 transition-all duration-300 ease-out
           md:relative md:h-full md:border-r md:pt-3 md:px-4 md:pb-0
           fixed inset-x-0 bottom-0 rounded-t-3xl border-t
-          ${sheetState === 'collapsed' ? 'max-md:h-[28dvh] max-md:min-h-[178px] max-md:max-h-[228px] max-md:overflow-hidden max-md:pt-1.5 max-md:px-3.5 max-md:pb-2.5' : ''}
+          ${sheetState === 'collapsed' ? 'max-md:h-auto max-md:max-h-[42dvh] max-md:overflow-hidden max-md:pt-1.5 max-md:px-3.5 max-md:pb-4' : ''}
           ${sheetState === 'expanded' ? 'max-md:h-[85dvh] max-md:max-h-[85dvh] max-md:pt-2 max-md:px-4 max-md:pb-0' : ''}
         `}
       >
         {/* ======================================================== */}
-        {/* MOBILNÍ STAV 1: SBALENÝ (~28 % výšky dole)               */}
+        {/* MOBILNÍ STAV 1: SBALENÝ (kompaktní h-auto dle obsahu)    */}
         {/* ======================================================== */}
         <div 
-          className={`md:hidden flex-col flex-1 justify-between min-h-0 select-none ${sheetState === 'collapsed' ? 'flex' : 'hidden'}`}
+          className={`md:hidden flex-col gap-2 min-h-0 select-none ${sheetState === 'collapsed' ? 'flex' : 'hidden'}`}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
           {/* Drag Bar & Horní souhrn režimu + času */}
-          <div>
+          <div className="space-y-1.5">
             <div
               onClick={() => setSheetState('expanded')}
               className="w-12 h-1.5 bg-slate-500/80 rounded-full mx-auto mt-0.5 mb-1.5 cursor-grab"
@@ -668,7 +683,7 @@ export const Sidebar = React.memo(function Sidebar({
           </div>
 
           {/* Dolní hlavní akce ve sbaleném stavu */}
-          <div className="pt-1.5">
+          <div>
             {routeA ? (
               <button
                 type="button"

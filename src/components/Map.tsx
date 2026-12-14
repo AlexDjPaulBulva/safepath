@@ -1019,8 +1019,11 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
 
     // Kontejner mapy je na desktopu již vpravo od levého panelu (flex-1), proto nepoužíváme dvojitý levý offset
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+    const rawSheetCss = typeof window !== 'undefined'
+      ? parseInt(getComputedStyle(document.documentElement).getPropertyValue('--bottom-sheet-height') || '0', 10)
+      : 0;
     const mobileBottomSheetPx = typeof window !== 'undefined' && !isDesktop
-      ? (props.isChildView ? 145 : Math.round(Math.min(245, Math.max(180, window.innerHeight * 0.28))) + 56)
+      ? (props.isChildView ? 145 : (rawSheetCss > 60 ? rawSheetCss : 165) + 52)
       : 0;
     const fitPadding = isDesktop
       ? { top: 110, bottom: 140, left: 85, right: 120 }
@@ -1090,8 +1093,11 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       normalizedSosCoords.forEach((c) => bounds.extend(c));
       if (targetPt) bounds.extend([targetPt.lng, targetPt.lat]);
       const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+      const rawSheetCss = typeof window !== 'undefined'
+        ? parseInt(getComputedStyle(document.documentElement).getPropertyValue('--bottom-sheet-height') || '0', 10)
+        : 0;
       const mobileBottom = typeof window !== 'undefined' && !isDesktop
-        ? (props.isChildView ? 145 : Math.round(Math.min(245, Math.max(180, window.innerHeight * 0.28))) + 56)
+        ? (props.isChildView ? 145 : (rawSheetCss > 60 ? rawSheetCss : 165) + 52)
         : 120;
       map.fitBounds(bounds, {
         padding: isDesktop
