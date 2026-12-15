@@ -1829,7 +1829,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
               <span className="text-3xl flex-shrink-0">📍</span>
               <div className="flex-1 min-w-0">
                 <div className="font-black text-xs uppercase tracking-wider text-emerald-300">
-                  SafePass • Záchranné hlášení
+                  SafePath • Záchranné hlášení
                 </div>
                 <div className="text-sm font-bold text-white leading-snug">
                   {childData.safePassCrisisReport.message}
@@ -1960,9 +1960,9 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
                 type="button"
                 onClick={() => setShowSafePassModal(true)}
                 className="ml-0.5 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors flex items-center gap-1 active:scale-95"
-                title="SafePass QR"
+                title="SafePath QR"
               >
-                <span>🏷️</span> SafePass
+                <span>🏷️</span> SafePath
               </button>
             )}
           </div>

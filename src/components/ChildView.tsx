@@ -363,7 +363,7 @@ export function ChildView({ onBack }: ChildViewProps) {
           onClick={() => setShowSafePassModal(true)}
           className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 min-h-[44px] rounded-xl border border-emerald-400 shadow-xl flex items-center gap-1 text-xs font-bold transition-all active:scale-95 shrink-0 pointer-events-auto"
         >
-          <span>🏷️</span> SafePass
+          <span>🏷️</span> SafePath
         </button>
       </div>
 

@@ -65,11 +65,11 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
           <button
             onClick={onOpenSafePass}
             className="h-12 px-3 rounded-full flex items-center justify-center text-white border border-emerald-500/80 shadow-2xl active:scale-90 transition-all select-none bg-emerald-600/95 text-xs font-bold gap-1"
-            title="Můj Safe Pass"
-            aria-label="Můj Safe Pass"
+            title="Můj SafePath"
+            aria-label="Můj SafePath"
           >
             <span>🏷️</span>
-            <span>SafePass</span>
+            <span>SafePath</span>
           </button>
         </div>
       )}
@@ -80,10 +80,10 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
           <button
             onClick={onOpenSafePass}
             className="bg-emerald-600/90 hover:bg-emerald-500 text-white font-bold py-2.5 px-4 rounded-xl shadow-lg transition-all border border-emerald-400 flex items-center gap-1.5 text-sm active:scale-95"
-            title="Zobrazit a vytisknout SafePass kartičku na batoh / klíčenku"
+            title="Zobrazit a vytisknout SafePath QR kartičku na batoh / klíčenku"
           >
             <span>🏷️</span>
-            <span>Safe Pass</span>
+            <span>SafePath</span>
           </button>
         )}
         <button 

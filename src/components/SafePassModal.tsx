@@ -49,7 +49,7 @@ export function SafePassModal({ childCode, onClose, childName }: SafePassModalPr
         <div className="max-w-sm mx-auto border-4 border-slate-900 rounded-3xl p-6 text-center shadow-none">
           <div className="flex items-center justify-center gap-2 mb-2">
             <span className="text-3xl">🛡️</span>
-            <span className="text-2xl font-black tracking-tight">SafePath SafePass</span>
+            <span className="text-2xl font-black tracking-tight">SafePath QR</span>
           </div>
           <div className="text-xs uppercase tracking-widest font-bold text-slate-600 mb-4">
             Krizová kartička na batoh / klíčenku
@@ -83,7 +83,7 @@ export function SafePassModal({ childCode, onClose, childName }: SafePassModalPr
 
         <div className="flex items-center gap-2.5 mb-1 pr-8">
           <span className="text-2xl shrink-0">🏷️</span>
-          <h3 className="text-lg sm:text-xl font-black tracking-tight text-emerald-400">QR Safe Pass</h3>
+          <h3 className="text-lg sm:text-xl font-black tracking-tight text-emerald-400">QR SafePath</h3>
           <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0">
             Krizový systém
           </span>
@@ -109,7 +109,7 @@ export function SafePassModal({ childCode, onClose, childName }: SafePassModalPr
 
           <div className="mt-3.5 pt-3 border-t border-slate-200 w-full text-center">
             <span className="text-[10px] uppercase tracking-wider font-extrabold text-slate-400 block mb-0.5">
-              Identifikační kód SafePass
+              Identifikační kód SafePath
             </span>
             <span className="text-xl sm:text-2xl font-black font-mono tracking-widest text-slate-900 bg-slate-100 px-3 sm:px-4 py-1 rounded-lg border border-slate-300 inline-block">
               {childCode}

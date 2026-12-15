@@ -650,7 +650,7 @@ export const Sidebar = React.memo(function Sidebar({
                   </span>
                 ) : (
                   <span className="text-xs font-semibold text-slate-300 truncate">
-                    Naplánuj bezpečnou cestu
+                    Naplánuj trasu
                   </span>
                 )}
               </div>

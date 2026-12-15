@@ -95,7 +95,7 @@ export function SafePassCrisisPortal({ childCode, onContinueToApp }: SafePassCri
           </div>
           <div>
             <div className="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-1.5 sm:gap-2">
-              SafePath <span className="text-emerald-400">SafePass</span>
+              SafePath <span className="text-emerald-400">QR</span>
             </div>
             <div className="text-[10px] sm:text-[11px] text-slate-400 font-semibold uppercase tracking-wider">
               Oficiální systém záchrany a bezpečí
@@ -118,7 +118,7 @@ export function SafePassCrisisPortal({ childCode, onContinueToApp }: SafePassCri
                 🤝
               </div>
               <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight mb-2">
-                Nalezli jste dítě se SafePass kartou nebo je dítě v nouzi?
+                Nalezli jste dítě se SafePath kartou nebo je dítě v nouzi?
               </h1>
               <p className="text-sm text-slate-300 leading-relaxed max-w-md mx-auto">
                 Tento systém okamžitě a bezpečně spojí vaši polohu s rodiči dítěte v reálném čase. Nemusíte nic instalovat ani se registrovat.
@@ -128,7 +128,7 @@ export function SafePassCrisisPortal({ childCode, onContinueToApp }: SafePassCri
             {/* Identifikátor dítěte */}
             <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 mb-6 text-center shadow-inner">
               <span className="text-[11px] uppercase tracking-wider font-extrabold text-slate-400 block mb-1">
-                Kód nalezeného dítěte (SafePass ID)
+                Kód nalezeného dítěte (SafePath ID)
               </span>
               <span className="text-3xl font-black font-mono tracking-widest text-emerald-400">
                 {childCode}
