@@ -70,10 +70,16 @@ const getInitialMyChildCode = (): string | null => {
 
 export const useAppStore = create<AppState>((set) => ({
   childLocation: null,
-  setChildLocation: (loc) => set({ childLocation: loc }),
+  setChildLocation: (loc) => set((state) => {
+    if (state.childLocation === loc) return state;
+    if (state.childLocation && loc && state.childLocation.lat === loc.lat && state.childLocation.lng === loc.lng) {
+      return state;
+    }
+    return { childLocation: loc };
+  }),
 
   activeMode: 'parent',
-  setActiveMode: (mode) => set({ activeMode: mode }),
+  setActiveMode: (mode) => set((state) => (state.activeMode === mode ? state : { activeMode: mode })),
 
   isSimulating: false,
   setIsSimulating: (sim) => set({ isSimulating: sim }),
@@ -124,10 +130,27 @@ export const useAppStore = create<AppState>((set) => ({
   setCurrentUser: (user) => set({ currentUser: user }),
 
   pairedChildrenList: [],
-  setPairedChildrenList: (list) => set({ pairedChildrenList: list }),
+  setPairedChildrenList: (list) => set((state) => {
+    const prev = state.pairedChildrenList;
+    if (prev.length === list.length && prev.every((item, idx) => item === list[idx])) {
+      return state;
+    }
+    return { pairedChildrenList: list };
+  }),
 
   activeSafetyStats: { camerasCount: 0, crossingsCount: 0, hazardsCount: 0, havensCount: 0 },
-  setActiveSafetyStats: (stats) => set({ activeSafetyStats: stats }),
+  setActiveSafetyStats: (stats) => set((state) => {
+    const prev = state.activeSafetyStats;
+    if (
+      prev.camerasCount === stats.camerasCount &&
+      prev.crossingsCount === stats.crossingsCount &&
+      (prev.hazardsCount ?? 0) === (stats.hazardsCount ?? 0) &&
+      (prev.havensCount ?? 0) === (stats.havensCount ?? 0)
+    ) {
+      return state;
+    }
+    return { activeSafetyStats: stats };
+  }),
 
   focusedFeatureTrigger: null,
   setFocusedFeatureTrigger: (trigger) => set({ focusedFeatureTrigger: trigger }),

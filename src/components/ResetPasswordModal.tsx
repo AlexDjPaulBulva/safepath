@@ -95,11 +95,12 @@ export function ResetPasswordModal({
       <div className="z-10 w-full max-w-[calc(100vw-1.5rem)] sm:max-w-md bg-slate-800 rounded-3xl border border-slate-700 p-4 sm:p-6 md:p-8 shadow-2xl relative my-auto animate-fadeIn">
         {/* Záhlaví s logem SafePath */}
         <div className="text-center mb-5 sm:mb-6">
-          <div className="inline-flex items-center space-x-2 sm:space-x-3 mb-1.5 sm:mb-2">
-            <div className="relative flex h-5 w-5 sm:h-6 sm:w-6">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-5 w-5 sm:h-6 sm:w-6 bg-emerald-500"></span>
-            </div>
+          <div className="inline-flex items-center gap-2.5 sm:gap-3 mb-1.5 sm:mb-2">
+            <img
+              src="/icons/icon-192.png"
+              alt="SafePath logo"
+              className="w-8 h-8 rounded-lg border border-slate-700/80 object-cover shrink-0 shadow-sm"
+            />
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">SafePath</h1>
           </div>
 

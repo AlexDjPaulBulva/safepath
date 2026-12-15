@@ -327,11 +327,17 @@ select,
   color: #7dd3fc !important;
 }
 
-/* Posun MapLibre +/-/kompas ovládání pod horní lištu tlačítek (desktop i 375px mobil) */
+/* Posun MapLibre +/-/kompas ovládání pod horní lištu tlačítek (na mobilu < 768px skryto) */
 .maplibregl-ctrl-top-right {
   top: 66px !important;
   right: 8px !important;
   z-index: 350 !important;
+}
+
+@media (max-width: 767px) {
+  .maplibregl-ctrl-top-right {
+    display: none !important;
+  }
 }
 
 /* MapLibre kompaktní atribuce odsazená vlevo od tlačítka NOUZOVÝ ÚKRYT SAFE HAVEN (SOS) */

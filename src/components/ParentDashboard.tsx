@@ -124,6 +124,7 @@ export function ParentDashboard({
   const [pairingPin, setPairingPin] = useState<string | null>(null);
   const [isPaired, setIsPaired] = useState(false);
   const [sosAlert, setSosAlert] = useState<{ active: boolean, location: [number, number] | null }>({ active: false, location: null });
+  const [isWeakGps, setIsWeakGps] = useState<boolean>(false);
 
   useEffect(() => {
     SyncEngine.init();
@@ -232,10 +233,17 @@ export function ParentDashboard({
     if (!navigator.geolocation) return;
 
     let hasCenteredInitially = false;
+    let hasAccurateFix = false;
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         const { latitude: lat, longitude: lng, accuracy, heading, speed } = position.coords;
+        if (typeof accuracy === 'number' && accuracy > 45 && hasAccurateFix) {
+          setIsWeakGps(true);
+          return;
+        }
+        hasAccurateFix = true;
+        setIsWeakGps(false);
         const safeSpeed = (typeof speed === 'number' && !isNaN(speed) && speed * 3.6 <= 35 && speed >= 0) ? speed : null;
         const newLoc = { 
           lat, 
@@ -273,9 +281,11 @@ export function ParentDashboard({
         console.warn('Geolocation watch error:', err);
         if (err.code === 1 || err.code === (err as any).PERMISSION_DENIED) {
           setLocationPermissionDenied(true);
+        } else {
+          setIsWeakGps(true);
         }
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
     );
 
     return () => {
@@ -325,7 +335,7 @@ export function ParentDashboard({
             showMapToast('Nepodařilo se získat GPS polohu.', 'info');
           }
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
       );
     }
   };
@@ -372,7 +382,7 @@ export function ParentDashboard({
           showMapToast('Nepodařilo se zaměřit signál GPS. Zkuste to prosím znovu.', 'info');
         }
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
     );
   };
   
@@ -920,6 +930,7 @@ export function ParentDashboard({
         ? { lat: startPointRef.current.lat, lng: startPointRef.current.lng }
         : { lat: 50.0755, lng: 14.4378 };
 
+    setMapToast(null);
     setActiveSafeHaven({
       haven,
       distanceMeters: distanceMeters,
@@ -1512,9 +1523,17 @@ export function ParentDashboard({
             )}
           </AnimatePresence>
 
-          {/* 2. Horní lišta Toast (Auto-dismiss po 3.5 sekundách) */}
+          {/* 1b. Nenápadný indikátor slabého GPS signálu */}
+          {isWeakGps && !activeSafeHaven && !locationPermissionDenied && (
+            <div className="px-3 py-1 rounded-full bg-amber-950/90 border border-amber-500/60 text-amber-200 text-[11px] font-bold shadow-lg flex items-center gap-1.5 pointer-events-auto">
+              <span>📡</span>
+              <span>Slabý GPS signál</span>
+            </div>
+          )}
+
+          {/* 2. Horní lišta Toast (Auto-dismiss po 3.5 sekundách; při aktivním SOS skryto) */}
           <AnimatePresence>
-            {mapToast && !(
+            {mapToast && !activeSafeHaven && !sosAlert.active && !(
               ((startPoint && endPoint) || currentRoute || routeA) &&
               (mapToast.message.includes('nastaven') || mapToast.message.includes('Zvolte start'))
             ) && (
@@ -1587,8 +1606,18 @@ export function ParentDashboard({
            </div>
         )}
         {routingError && (
-          <div className={`absolute right-4 z-50 max-w-sm bg-red-950/95 px-4 py-3 rounded-xl text-red-200 text-sm font-semibold border border-red-500 shadow-xl ${isPublic ? 'top-32' : 'top-16'}`}>
-            {routingError}
+          <div className={`absolute right-4 z-50 max-w-sm bg-red-950/95 px-4 py-3 rounded-xl text-red-200 text-xs sm:text-sm font-semibold border border-red-500 shadow-xl flex flex-col gap-2 ${isPublic ? 'top-32' : 'top-16'}`}>
+            <span>{routingError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setRoutingError(null);
+                setStartPoint((prev) => (prev ? { ...prev } : prev));
+              }}
+              className="self-start px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold border border-red-400 transition-colors"
+            >
+              🔄 Zkusit znovu
+            </button>
           </div>
         )}
         <MapErrorBoundary fallback={<MapErrorFallback />}>
@@ -1644,7 +1673,7 @@ export function ParentDashboard({
         {/* Safe Haven Banner */}
         <AnimatePresence>
           {activeSafeHaven && (
-            <div className="fixed md:absolute top-16 md:top-4 left-1/2 -translate-x-1/2 z-[1060] w-[92%] max-w-lg flex justify-center pointer-events-none">
+            <div className="fixed md:absolute top-14 md:top-4 left-1/2 -translate-x-1/2 z-[1060] w-[92%] max-w-lg flex justify-center pointer-events-none">
               <SafeHavenBanner
                 haven={activeSafeHaven.haven}
                 distanceMeters={activeSafeHaven.distanceMeters}
@@ -1661,7 +1690,9 @@ export function ParentDashboard({
           className="fixed md:absolute z-[1000] transition-all duration-300 pointer-events-auto"
           style={{ 
             right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',
-            bottom: 'calc(var(--bottom-sheet-height, 186px) + 76px + env(safe-area-inset-bottom, 0px))' 
+            bottom: activeSafeHaven
+              ? 'calc(var(--bottom-sheet-height, 186px) + 14px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(var(--bottom-sheet-height, 186px) + 76px + env(safe-area-inset-bottom, 0px))' 
           }}
         >
           <button
@@ -1694,22 +1725,24 @@ export function ParentDashboard({
           </button>
         </div>
 
-        {/* Safe Haven FAB Button */}
-        <div 
-          className="fixed md:absolute z-[1000] transition-all duration-300 pointer-events-auto"
-          style={{ 
-            right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',
-            bottom: 'calc(var(--bottom-sheet-height, 186px) + 12px + env(safe-area-inset-bottom, 0px))' 
-          }}
-        >
-          <SafeHavenButton
-            currentLocation={userLocation ?? startPoint ?? simulatedLocation}
-            onNavigateToHaven={handleNavigateToHaven}
-            activeHaven={activeSafeHaven?.haven ?? null}
-            onCancelHaven={handleCancelHaven}
-            extraHavens={safeHavens}
-          />
-        </div>
+        {/* Safe Haven FAB Button — během aktivního SOS režimu skryto, zůstává jediné „✕ Ukončit nouzi“ v horní kartě */}
+        {!activeSafeHaven && (
+          <div 
+            className="fixed md:absolute z-[1000] transition-all duration-300 pointer-events-auto"
+            style={{ 
+              right: 'calc(0.75rem + env(safe-area-inset-right, 0px))',
+              bottom: 'calc(var(--bottom-sheet-height, 186px) + 12px + env(safe-area-inset-bottom, 0px))' 
+            }}
+          >
+            <SafeHavenButton
+              currentLocation={userLocation ?? startPoint ?? simulatedLocation}
+              onNavigateToHaven={handleNavigateToHaven}
+              activeHaven={null}
+              onCancelHaven={handleCancelHaven}
+              extraHavens={safeHavens}
+            />
+          </div>
+        )}
 
         {/* Modální okna a bannery detekovaných anomálií */}
         <MotionAnomalyModals

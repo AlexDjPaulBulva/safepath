@@ -11,6 +11,7 @@ import { fetchOSMSafeHavens, OpenDataService, SafeHavenFeature } from '../lib/op
 import { getLocalStreetOrPlace, reverseGeocode } from '../lib/geocoding';
 import { computeEmergencySosRoute, ActiveSosRouteState } from '../lib/sosRouting';
 import { SyncEngine } from '../lib/sync-engine';
+import { SAFEPATH_GEOLOCATION_OPTIONS, shouldAcceptGpsSample } from '../lib/geolocation';
 import {
   buildChildNavigationSteps,
   ChildRouteUrlParams
@@ -21,6 +22,15 @@ interface ChildNavigationViewProps {
   onReturnToParent: () => void;
 }
 
+const CHILD_NAV_MAP_LAYERS = {
+  cameras: true,
+  lights: true,
+  havens: true,
+  incidents: true,
+  zones: false,
+  localDataOnly: true
+};
+
 export function ChildNavigationView({
   routeParams,
   onReturnToParent
@@ -30,9 +40,12 @@ export function ChildNavigationView({
   const [transitRoute, setTransitRoute] = useState<TransitRouteResult | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeRetryNonce, setRouteRetryNonce] = useState<number>(0);
   const [activeStepIndex, setActiveStepIndex] = useState<number>(0);
   const [arrivedConfirmed, setArrivedConfirmed] = useState<boolean>(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState<boolean>(false);
+  const [isWeakGps, setIsWeakGps] = useState<boolean>(false);
+  const hasAccurateGpsRef = useRef<boolean>(false);
 
   const [safetyNodes, setSafetyNodes] = useState<any[]>([]);
   const [osmCameras, setOsmCameras] = useState<OSMSurveillanceFeature[]>([]);
@@ -134,6 +147,12 @@ export function ChildNavigationView({
     if (!navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        if (!shouldAcceptGpsSample(pos.coords.accuracy, hasAccurateGpsRef.current)) {
+          setIsWeakGps(true);
+          return;
+        }
+        hasAccurateGpsRef.current = true;
+        setIsWeakGps(false);
         setUserLocation({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -142,8 +161,12 @@ export function ChildNavigationView({
           speed: typeof pos.coords.speed === 'number' && !isNaN(pos.coords.speed) ? pos.coords.speed : null
         });
       },
-      () => undefined,
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 3000 }
+      (err) => {
+        if (err.code !== 1) {
+          setIsWeakGps(true);
+        }
+      },
+      SAFEPATH_GEOLOCATION_OPTIONS
     );
     return () => navigator.geolocation.clearWatch(watchId);
   }, []);
@@ -270,7 +293,7 @@ export function ChildNavigationView({
     })();
 
     return () => controller.abort();
-  }, [startPoint.lat, startPoint.lng, endPoint.lat, endPoint.lng, travelMode]);
+  }, [startPoint.lat, startPoint.lng, endPoint.lat, endPoint.lng, travelMode, routeRetryNonce]);
 
   const handleNavigateToHaven = useCallback((haven: SafeHavenPOI, directDist: number) => {
     if (sosAbortRef.current) {
@@ -364,7 +387,7 @@ export function ChildNavigationView({
             safetyNodes={safetyNodes}
             osmCameras={osmCameras}
             safeHavens={safeHavens}
-            layers={{ cameras: true, lights: true, havens: true, incidents: true, zones: false, localDataOnly: true }}
+            layers={CHILD_NAV_MAP_LAYERS}
             isSosActive={Boolean(activeSafeHaven)}
             sosRouteCoords={activeSafeHaven?.coordinates ?? null}
             sosTargetHaven={activeSafeHaven?.haven ?? null}
@@ -458,13 +481,29 @@ export function ChildNavigationView({
             )}
 
             {routeError && (
-              <div className="mt-2 p-2 rounded-lg bg-red-950/90 border border-red-500/70 text-xs text-red-200 font-semibold">
-                {routeError}
+              <div className="mt-2 p-2.5 rounded-lg bg-red-950/90 border border-red-500/70 text-xs text-red-200 font-semibold flex items-center justify-between gap-2">
+                <span>{routeError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRouteError(null);
+                    setRouteRetryNonce((n) => n + 1);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold border border-red-400 shrink-0"
+                >
+                  🔄 Zkusit znovu
+                </button>
               </div>
             )}
           </div>
         )}
 
+        {isWeakGps && (
+          <div className="px-3 py-1 rounded-full bg-amber-950/90 border border-amber-500/60 text-amber-200 text-[11px] font-bold shadow-lg flex items-center gap-1.5 pointer-events-auto">
+            <span>📡</span>
+            <span>Slabý GPS signál</span>
+          </div>
+        )}
         <AnimatePresence>{null}</AnimatePresence>
       </div>
 
@@ -504,16 +543,18 @@ export function ChildNavigationView({
               >
                 <span>Jsem bezpečně v cíli ✓</span>
               </button>
-              <div className="w-full min-[420px]:w-auto shrink-0 flex items-center">
-                <SafeHavenButton
-                  className="w-full min-[420px]:w-auto"
-                  currentLocation={userLocation ?? startPoint}
-                  onNavigateToHaven={handleNavigateToHaven}
-                  activeHaven={activeSafeHaven?.haven ?? null}
-                  onCancelHaven={handleCancelHaven}
-                  extraHavens={safeHavens}
-                />
-              </div>
+              {!activeSafeHaven && (
+                <div className="w-full min-[420px]:w-auto shrink-0 flex items-center">
+                  <SafeHavenButton
+                    className="w-full min-[420px]:w-auto"
+                    currentLocation={userLocation ?? startPoint}
+                    onNavigateToHaven={handleNavigateToHaven}
+                    activeHaven={null}
+                    onCancelHaven={handleCancelHaven}
+                    extraHavens={safeHavens}
+                  />
+                </div>
+              )}
             </div>
           )}
 

@@ -355,6 +355,22 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const setChildSession = useAppStore((state) => state.setChildSession);
   const setActiveSafetyStats = useAppStore((state) => state.setActiveSafetyStats);
 
+  const lastSafetyStatsRef = useRef<{ camerasCount: number; crossingsCount: number; hazardsCount: number; havensCount: number } | null>(null);
+  const reportSafetyStats = useCallback((stats: { camerasCount: number; crossingsCount: number; hazardsCount: number; havensCount: number }) => {
+    const prev = lastSafetyStatsRef.current;
+    if (
+      prev &&
+      prev.camerasCount === stats.camerasCount &&
+      prev.crossingsCount === stats.crossingsCount &&
+      prev.hazardsCount === stats.hazardsCount &&
+      prev.havensCount === stats.havensCount
+    ) {
+      return;
+    }
+    lastSafetyStatsRef.current = stats;
+    setActiveSafetyStats(stats);
+  }, [setActiveSafetyStats]);
+
   const pairedCode = storePairedCode || (typeof window !== 'undefined' ? localStorage.getItem('safepath_paired_child_code') : null);
   const isChildMode = props.activeProfiles?.includes('child') || activeMode === 'child';
   const isParentMode = !isChildMode && (activeMode === 'parent' || props.activeProfiles?.includes('parent') || false);
@@ -628,10 +644,26 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       ...optimalMapOptions
     });
 
-    // Kompaktní atribuce umístěná vlevo od tlačítka SAFE HAVEN (SOS) bez překryvu
+    // Kompaktní atribuce umístěná vlevo od tlačítka SAFE HAVEN (SOS) — od prvního načtení sbalená jen do ikony (i)
     map.addControl(new maplibregl.AttributionControl(MAP_ATTRIBUTION_OPTIONS), 'bottom-right');
 
-    // Navigační kompas v pravém horním rohu
+    let userToggledAttrib = false;
+    const collapseAttributionIfUntouched = () => {
+      if (userToggledAttrib) return;
+      const attribEl = mapContainerRef.current?.querySelector('.maplibregl-ctrl-attrib') as HTMLElement | null;
+      if (attribEl && attribEl.classList.contains('maplibregl-compact-show')) {
+        attribEl.classList.remove('maplibregl-compact-show');
+      }
+    };
+    const attribButtonEl = mapContainerRef.current?.querySelector('.maplibregl-ctrl-attrib-button') as HTMLElement | null;
+    const handleAttribButtonClick = () => {
+      userToggledAttrib = true;
+    };
+    attribButtonEl?.addEventListener('click', handleAttribButtonClick);
+    collapseAttributionIfUntouched();
+    map.on('sourcedata', collapseAttributionIfUntouched);
+
+    // Navigační kompas v pravém horním rohu (na mobilech < 768px skryt v CSS)
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
 
     const activeHazardPopup = new maplibregl.Popup({
@@ -691,6 +723,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     map.on('click', LIVE_ENTITIES_LAYER_ID, openGeoFeaturePopup);
 
     map.on('load', () => {
+      collapseAttributionIfUntouched();
       map.resize();
       resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
@@ -715,6 +748,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     });
 
     map.on('style.load', () => {
+      collapseAttributionIfUntouched();
       resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
@@ -834,6 +868,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     }, 800);
 
     return () => {
+      attribButtonEl?.removeEventListener('click', handleAttribButtonClick);
+      map.off('sourcedata', collapseAttributionIfUntouched);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
       window.removeEventListener('resize', handleResize);
       clearTimeout(resizeTimer1);
@@ -1104,10 +1140,11 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       const mobileBottom = typeof window !== 'undefined' && !isDesktop
         ? (props.isChildView ? 145 : (rawSheetCss > 60 ? rawSheetCss : 165) + 52)
         : 120;
+      const mobileSosTop = props.isChildView ? 190 : 240;
       map.fitBounds(bounds, {
         padding: isDesktop
-          ? { top: 120, bottom: 130, left: 80, right: 110 }
-          : { top: 150, bottom: mobileBottom, left: 48, right: 56 },
+          ? { top: 160, bottom: 130, left: 80, right: 110 }
+          : { top: mobileSosTop, bottom: mobileBottom, left: 48, right: 56 },
         maxZoom: 16.8,
         duration: 500
       });
@@ -1242,7 +1279,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         updateRouteSafeHavensLayer(map, []);
       }
       if (!props.isSosActive) {
-        setActiveSafetyStats({
+        reportSafetyStats({
           camerasCount: 0,
           crossingsCount: 0,
           hazardsCount: 0,
@@ -1434,7 +1471,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     }
 
     // Synchronizace se Sidebarem (včetně reálného počtu rizik a Safe Havens v okolí trasy)
-    setActiveSafetyStats({
+    reportSafetyStats({
       camerasCount: cameras.length,
       crossingsCount: crossings.length,
       hazardsCount: nearbyHazards.length,
@@ -1533,7 +1570,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     props.safeHavens,
     props.isSosActive,
     isMapLoaded,
-    setActiveSafetyStats
+    reportSafetyStats
   ]);
 
   // Centrování mapy na první nalezený prvek daného typu na trase
@@ -1719,7 +1756,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
             return next;
           });
         }}
-        className={`absolute top-3.5 right-14 z-[400] px-3 py-1.5 rounded-xl text-xs font-bold shadow-xl border transition-all flex items-center gap-1.5 active:scale-95 ${
+        className={`absolute ${props.isChildView ? 'top-[176px]' : 'top-[68px]'} right-3 md:top-3.5 md:right-14 z-[400] px-3 py-1.5 rounded-xl text-xs font-bold shadow-xl border transition-all flex items-center gap-1.5 active:scale-95 ${
           isCourseUp
             ? 'bg-emerald-600/95 text-white border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.5)]'
             : 'bg-slate-900/95 text-slate-300 border-slate-700/90 hover:text-white hover:bg-slate-800'
@@ -1732,8 +1769,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         </span>
       </button>
 
-      {/* Stavový pruh při výběru bodů trasy (kompletně skryt, pokud existuje start i cíl NEBO vypočtená trasa) */}
-      {showSelectionBanner && (
+      {/* Stavový pruh při výběru bodů trasy (kompletně skryt během SOS nebo pokud existuje start i cíl NEBO vypočtená trasa) */}
+      {!isSos && showSelectionBanner && (
         <div
           className="fixed top-4 left-1/2 -translate-x-1/2 z-[2600] bg-slate-900/95 border-2 border-emerald-400 text-white px-5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2.5 animate-bounce pointer-events-auto"
           role="status"

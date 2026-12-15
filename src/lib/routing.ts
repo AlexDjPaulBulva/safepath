@@ -129,6 +129,9 @@ export const PAUSE_SAFE_ROUTING_FASTEST_ONLY = false;
 
 // Připravená podpora pro Valhalla pedestrian API (s preferencí chodníků a pěších zón)
 export const VALHALLA_PEDESTRIAN_URL = 'https://valhalla1.openstreetmap.de/route';
+export const OSRM_BASE_URL = (
+  import.meta.env.VITE_OSRM_BASE_URL || 'https://routing.openstreetmap.de/routed-foot'
+).replace(/\/+$/, '');
 export const USE_VALHALLA_PEDESTRIAN = false;
 const VALHALLA_TIMEOUT_MS = 1800;
 const SIDEWALK_OFFSET_METERS = 3.2;
@@ -206,7 +209,7 @@ async function fetchFootAlternatives(
   }
 
   const coordStr = `${sLng.toFixed(6)},${sLat.toFixed(6)};${eLng.toFixed(6)},${eLat.toFixed(6)}`;
-  const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=${alternatives ? 'true' : 'false'}&steps=true&continue_straight=false`;
+  const url = `${OSRM_BASE_URL}/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=${alternatives ? 'true' : 'false'}&steps=true&continue_straight=false`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), ROUTE_FETCH_TIMEOUT_MS);
@@ -218,7 +221,10 @@ async function fetchFootAlternatives(
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.ok) {
-      throw new RouteFetchError(`OSRM Pěší API vrátilo HTTP ${response.status}`);
+      if (response.status === 429) {
+        throw new RouteFetchError('Server pro výpočet trasy je dočasně přetížen (429 Too Many Requests). Zkuste to prosím za chvíli.', 'HTTP_429');
+      }
+      throw new RouteFetchError(`OSRM Pěší API vrátilo HTTP ${response.status}`, `HTTP_${response.status}`);
     }
     const data = await response.json();
     if (data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) {
@@ -258,7 +264,7 @@ async function fetchFootRouteWithWaypoint(
   }
 
   const coordStr = `${sLng.toFixed(6)},${sLat.toFixed(6)};${wpLng.toFixed(6)},${wpLat.toFixed(6)};${eLng.toFixed(6)},${eLat.toFixed(6)}`;
-  const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=false&steps=true&continue_straight=false`;
+  const url = `${OSRM_BASE_URL}/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=false&steps=true&continue_straight=false`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), WAYPOINT_FETCH_TIMEOUT_MS);

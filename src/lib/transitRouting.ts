@@ -1,7 +1,7 @@
 import { LINE_STOP_SEQUENCES, PRAGUE_TRANSIT_STOPS, PragueTransitStop } from '../data/pragueTransitStops';
 import { getDistance } from './safety-engine';
 import { SafetyFeature } from './opendata';
-import { fetchOSRMRoute, RouteResult } from './routing';
+import { fetchOSRMRoute, OSRM_BASE_URL, RouteResult } from './routing';
 import { findTramRailGeometry } from './tramRailRouting';
 
 export interface TransitRouteResult {
@@ -380,7 +380,7 @@ async function fetchTransitStreetGeometry(
   const coordStr = stopWaypoints
     .map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)}`)
     .join(';');
-  const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordStr}?geometries=geojson&overview=full&continue_straight=true`;
+  const url = `${OSRM_BASE_URL}/route/v1/foot/${coordStr}?geometries=geojson&overview=full&continue_straight=true`;
 
   const boardPt = stopWaypoints[0];
   const alightPt = stopWaypoints[stopWaypoints.length - 1];
@@ -401,6 +401,9 @@ async function fetchTransitStreetGeometry(
     try {
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) {
+        if (res.status === 429) {
+          throw new Error('Server pro výpočet trasy je dočasně přetížen (429 Too Many Requests). Zkuste to prosím za chvíli.');
+        }
         throw new Error(`OSRM foot API vrátilo HTTP ${res.status}`);
       }
       const data = await res.json();

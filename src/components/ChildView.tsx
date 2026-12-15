@@ -14,6 +14,18 @@ import {
   AssignedRouteData
 } from '../lib/liveSync';
 import { useAppStore } from '../store/useAppStore';
+import type { SafetyFeature } from '../lib/opendata';
+
+const CHILD_VIEW_EMPTY_SAFETY_NODES: SafetyFeature[] = [];
+const CHILD_VIEW_MAP_LAYERS = {
+  cameras: true,
+  lights: true,
+  havens: true,
+  incidents: false,
+  zones: false,
+  localDataOnly: true
+};
+const CHILD_VIEW_PROFILES = ['child'];
 
 interface ChildViewProps {
   onBack?: () => void;
@@ -44,6 +56,11 @@ export function ChildView({ onBack }: ChildViewProps) {
   const [showRouteReadyBanner, setShowRouteReadyBanner] = useState<boolean>(false);
   const [showSafePassModal, setShowSafePassModal] = useState<boolean>(false);
 
+  const currentCoordsRef = useRef(currentCoords);
+  currentCoordsRef.current = currentCoords;
+  const remainingMinutesRef = useRef<number>(10);
+  remainingMinutesRef.current = assignedRouteData?.duration ?? assignedRouteData?.durationMin ?? 10;
+
   // Protokol sledování baterie a úsporný režim
   const {
     level: batteryLevel,
@@ -63,25 +80,38 @@ export function ChildView({ onBack }: ChildViewProps) {
     const stopGps = startGpsStreaming(
       activeChildCode, 
       (coords) => {
-        setCurrentCoords((prev) => ({
-          ...prev,
-          lat: coords.lat,
-          lng: coords.lng,
-          accuracy: coords.accuracy ?? prev.accuracy,
-          heading: coords.heading !== undefined ? coords.heading : prev.heading,
-          speed: (coords.speed !== undefined && coords.speed !== null && typeof coords.speed === 'number' && !isNaN(coords.speed) && coords.speed * 3.6 <= 35) ? coords.speed : 0
-        }));
+        setCurrentCoords((prev) => {
+          const nextAccuracy = coords.accuracy ?? prev.accuracy;
+          const nextHeading = coords.heading !== undefined ? coords.heading : prev.heading;
+          const nextSpeed = (coords.speed !== undefined && coords.speed !== null && typeof coords.speed === 'number' && !isNaN(coords.speed) && coords.speed * 3.6 <= 35) ? coords.speed : 0;
+          if (
+            prev.lat === coords.lat &&
+            prev.lng === coords.lng &&
+            prev.accuracy === nextAccuracy &&
+            prev.heading === nextHeading &&
+            prev.speed === nextSpeed
+          ) {
+            return prev;
+          }
+          return {
+            lat: coords.lat,
+            lng: coords.lng,
+            accuracy: nextAccuracy,
+            heading: nextHeading,
+            speed: nextSpeed
+          };
+        });
       },
       {
         isPowerSaving: powerSavingMode,
-        getRouteRemainingMinutes: () => assignedRouteData?.duration ?? assignedRouteData?.durationMin ?? 10
+        getRouteRemainingMinutes: () => remainingMinutesRef.current
       }
     );
 
     return () => {
       stopGps();
     };
-  }, [activeChildCode, powerSavingMode, assignedRouteData?.duration, assignedRouteData?.durationMin]);
+  }, [activeChildCode, powerSavingMode]);
 
   // Reaktivní listener na přiřazenou trasu od rodičů z Firebase
   useEffect(() => {
@@ -197,6 +227,19 @@ export function ChildView({ onBack }: ChildViewProps) {
     setSosCountdown(null);
   };
 
+  const mapUserLocation = useMemo(() => ({
+    lat: currentCoords.lat,
+    lng: currentCoords.lng,
+    accuracy: currentCoords.accuracy || 10,
+    heading: currentCoords.heading,
+    speed: currentCoords.speed
+  }), [currentCoords.lat, currentCoords.lng, currentCoords.accuracy, currentCoords.heading, currentCoords.speed]);
+
+  const effectiveMapCenter = useMemo<[number, number]>(
+    () => (mapCenter ? [mapCenter[0], mapCenter[1]] : [currentCoords.lat, currentCoords.lng]),
+    [mapCenter?.[0], mapCenter?.[1], currentCoords.lat, currentCoords.lng]
+  );
+
   // SOS odpočet (3 sekundy)
   useEffect(() => {
     if (sosCountdown === null) return;
@@ -204,16 +247,17 @@ export function ChildView({ onBack }: ChildViewProps) {
       const timer = setTimeout(() => setSosCountdown(sosCountdown - 1), 1000);
       return () => clearTimeout(timer);
     } else if (sosCountdown === 0) {
-      SyncEngine.broadcast('SOS_ALERT', { location: [currentCoords.lat, currentCoords.lng] });
+      const coords = currentCoordsRef.current;
+      SyncEngine.broadcast('SOS_ALERT', { location: [coords.lat, coords.lng] });
       
       if (activeChildCode) {
-        updateChildPosition(activeChildCode, currentCoords.lat, currentCoords.lng, false).catch(console.error);
+        updateChildPosition(activeChildCode, coords.lat, coords.lng, false).catch(console.error);
       }
 
       setSosCountdown(null);
       alert('SOS odesláno rodičům! Okamžitě tě lokalizujeme.');
     }
-  }, [sosCountdown, activeChildCode, currentCoords]);
+  }, [sosCountdown, activeChildCode]);
 
   // Obrazovka párování, pokud telefon ještě nemá kód
   if (!isPaired) {
@@ -272,19 +316,13 @@ export function ChildView({ onBack }: ChildViewProps) {
         <Map
           routeA={assignedRouteResult}
           selectedRoute="A"
-          center={mapCenter || [currentCoords.lat, currentCoords.lng]}
+          center={effectiveMapCenter}
           recenterTrigger={recenterTrigger}
-          userLocation={{
-            lat: currentCoords.lat,
-            lng: currentCoords.lng,
-            accuracy: currentCoords.accuracy || 10,
-            heading: currentCoords.heading,
-            speed: currentCoords.speed
-          }}
-          safetyNodes={[]}
-          layers={{ cameras: true, lights: true, havens: true, incidents: false, zones: false, localDataOnly: true }}
+          userLocation={mapUserLocation}
+          safetyNodes={CHILD_VIEW_EMPTY_SAFETY_NODES}
+          layers={CHILD_VIEW_MAP_LAYERS}
           timeOfDay={new Date().getHours()}
-          activeProfiles={['child']}
+          activeProfiles={CHILD_VIEW_PROFILES}
           isSosActive={sosCountdown !== null}
         />
       </div>

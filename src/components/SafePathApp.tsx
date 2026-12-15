@@ -5,6 +5,7 @@ import { ChildCompanion } from './ChildCompanion';
 import { ChildNavigationView } from './ChildNavigationView';
 import { ResetPasswordModal } from './ResetPasswordModal';
 import { SafePassCrisisPortal } from './SafePassCrisisPortal';
+import { LegalGateModal } from './LegalGateModal';
 import { useAppStore } from '../store/useAppStore';
 import {
   ChildRouteUrlParams,
@@ -55,7 +56,7 @@ export default function SafePathApp({
   const [prefilledEmail, setPrefilledEmail] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const { setActiveMode } = useAppStore();
+  const setActiveMode = useAppStore((state) => state.setActiveMode);
 
   // Kontrola URL parametrů pro in-app reset hesla, dětskou navigaci nebo SafePass krizový portál
   useEffect(() => {
@@ -147,6 +148,7 @@ export default function SafePathApp({
 
   return (
     <div className="relative min-h-screen">
+      <LegalGateModal />
       {/* Plovoucí globální toast notifikace po úspěšném resetu (centrovaně nahoře, nekoliduje s UI) */}
       {toastMessage && (
         <div 

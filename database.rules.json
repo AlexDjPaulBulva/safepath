@@ -1,0 +1,21 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "sessions": {
+      ".read": false,
+      ".write": false,
+      "$code": {
+        ".read": "$code.matches(/^[0-9]{6}$/) || (auth != null && root.child('users').child(auth.uid).child('pairedChildren').child($code).exists())",
+        ".write": "$code.matches(/^[0-9]{6}$/) || (auth != null && root.child('users').child(auth.uid).child('pairedChildren').child($code).exists())",
+        ".validate": "newData.hasChildren(['lat', 'lng', 'lastSeen']) || newData.hasChild('assignedRoute') || newData.hasChild('safePassCrisisReport') || !newData.exists()"
+      }
+    }
+  }
+}

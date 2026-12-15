@@ -12,6 +12,8 @@ import { buildChildShareUrl } from '../lib/childNavigation';
 import { useAppStore } from '../store/useAppStore';
 import { PwaInstallBanner } from './PwaInstallBanner';
 import { getStoredParentPin, setStoredParentPin } from '../lib/parentPin';
+import { deleteParentAccountAndData } from '../lib/authService';
+import { SAFEPATH_GEOLOCATION_OPTIONS } from '../lib/geolocation';
 
 export type RouteStats = RouteResult;
 
@@ -432,7 +434,10 @@ export const Sidebar = React.memo(function Sidebar({
   }, [calculatedRoute, onRouteCalculated]);
   // Dvoustavový mobilní Bottom Sheet: sbalený (~28 % dole) vs rozbalený (85dvh)
   const [sheetState, setSheetState] = useState<SheetState>('collapsed');
-  const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
+  const [privacyModalTab, setPrivacyModalTab] = useState<'privacy' | 'terms' | null>(null);
+  const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [manualChildCode, setManualChildCode] = useState('');
@@ -832,7 +837,7 @@ export const Sidebar = React.memo(function Sidebar({
                       onRecenterGps?.();
                     },
                     () => {},
-                    { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 }
+                    SAFEPATH_GEOLOCATION_OPTIONS
                   );
                 }
               }}
@@ -1227,6 +1232,20 @@ export const Sidebar = React.memo(function Sidebar({
                   {pinFeedback.text}
                 </div>
               )}
+
+              <div className="pt-2 border-t border-slate-700/70">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteAccountError(null);
+                    setIsDeleteAccountModalOpen(true);
+                  }}
+                  className="w-full py-2 px-3 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/50 text-rose-300 hover:text-rose-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <span>🗑️</span>
+                  <span>Smazat účet a všechna data</span>
+                </button>
+              </div>
             </div>
 
             {/* Nápověda k instalaci PWA na plochu telefonu */}
@@ -1238,14 +1257,23 @@ export const Sidebar = React.memo(function Sidebar({
                 Aplikace SafePath poskytuje doporučené koridory na základě dostupných městských dat. Trasa má orientační charakter a nenahrazuje dohled rodičů ani pravidla silničního provozu.
               </p>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setIsPrivacyModalOpen(true)}
-                  className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5 transition-colors underline"
-                >
-                  <span>🛡️</span>
-                  <span>Ochrana soukromí (GDPR)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPrivacyModalTab('privacy')}
+                    className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5 transition-colors underline"
+                  >
+                    <span>🛡️</span>
+                    <span>Ochrana soukromí (GDPR)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrivacyModalTab('terms')}
+                    className="text-[11px] font-bold text-slate-300 hover:text-white underline transition-colors"
+                  >
+                    Podmínky užívání
+                  </button>
+                </div>
                 <div className="flex items-center gap-2.5">
                   {onOpenOnboarding && (
                     <button
@@ -1276,11 +1304,84 @@ export const Sidebar = React.memo(function Sidebar({
         </div>
       </aside>
 
-      {/* Modal Ochrany soukromí a GDPR */}
+      {/* Modal Ochrany soukromí a Podmínek užívání */}
       <PrivacyModal
-        isOpen={isPrivacyModalOpen}
-        onClose={() => setIsPrivacyModalOpen(false)}
+        isOpen={privacyModalTab !== null}
+        initialTab={privacyModalTab || 'privacy'}
+        onClose={() => setPrivacyModalTab(null)}
       />
+
+      {/* Potvrzovací dialog pro trvalé smazání účtu a dat */}
+      {isDeleteAccountModalOpen && (
+        <div
+          className="fixed inset-0 z-[10010] bg-slate-950/90 flex items-center justify-center p-4 pointer-events-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Potvrzení smazání účtu a dat"
+          onClick={() => !isDeletingAccount && setIsDeleteAccountModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-slate-900 border border-rose-500/60 rounded-2xl p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-xl shrink-0">
+                ⚠️
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  Smazat účet a všechna data?
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  Tato akce je nevratná. Trvale odstraní váš rodičovský účet ve Firebase, všechna spárovaná dětská sezení i uložená nastavení v tomto prohlížeči.
+                </p>
+              </div>
+            </div>
+
+            {deleteAccountError && (
+              <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs font-medium">
+                {deleteAccountError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => setIsDeleteAccountModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                Zrušit
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={async () => {
+                  setIsDeletingAccount(true);
+                  setDeleteAccountError(null);
+                  try {
+                    await deleteParentAccountAndData();
+                    useAppStore.getState().setCurrentUser(null);
+                    useAppStore.getState().setPairedChildCode(null);
+                    useAppStore.getState().setPairedChildrenList([]);
+                    setIsDeleteAccountModalOpen(false);
+                    window.location.href = '/';
+                  } catch (err: any) {
+                    setDeleteAccountError(
+                      err?.message || 'Nepodařilo se smazat účet. Zkuste se prosím znovu přihlásit.'
+                    );
+                  } finally {
+                    setIsDeletingAccount(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-white text-xs font-extrabold transition-colors disabled:opacity-50"
+              >
+                {isDeletingAccount ? 'Mažu data...' : 'Ano, trvale smazat'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal sdílení trasy do dětské navigace (?mode=child) */}
       {isShareModalOpen && (

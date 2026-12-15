@@ -1,5 +1,6 @@
 import { ref, set, update, onValue, get, remove } from 'firebase/database';
 import { db } from './firebase';
+import { SAFEPATH_GEOLOCATION_OPTIONS, shouldAcceptGpsSample } from './geolocation';
 
 export interface SafePassCrisisReport {
   reporterLocation?: { lat: number; lng: number } | null;
@@ -381,6 +382,7 @@ export function startGpsStreaming(
   let isStopped = false;
   let watchId: number | null = null;
   let intervalId: any = null;
+  let hasAccurateSample = false;
 
   let currentLat = 50.0755;
   let currentLng = 14.4378;
@@ -443,11 +445,11 @@ export function startGpsStreaming(
   if (typeof window !== 'undefined' && 'geolocation' in navigator) {
     watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        // GPS Noise Filter: Ignoruj GPS souřadnice, jejichž hodnota coords.accuracy je horší než 25 metrů
-        if (typeof pos.coords.accuracy === 'number' && pos.coords.accuracy > 25) {
-          console.log(`LiveSync Noise Filter: Ignoruji vzorek s accuracy ${pos.coords.accuracy}m > 25m`);
+        // Anti-Jump filtr: ignoruj vzorek s přesností > 45 m, pokud již máme přesnější polohu
+        if (!shouldAcceptGpsSample(pos.coords.accuracy, hasAccurateSample)) {
           return;
         }
+        hasAccurateSample = true;
         currentLat = pos.coords.latitude;
         currentLng = pos.coords.longitude;
         currentAccuracy = pos.coords.accuracy;
@@ -465,11 +467,7 @@ export function startGpsStreaming(
       (err) => {
         console.warn('Geolocation warning v liveSync:', err.message);
       },
-      {
-        enableHighAccuracy: !isLowBatteryMode,
-        maximumAge: isLowBatteryMode ? 15000 : 3000,
-        timeout: isLowBatteryMode ? 20000 : 10000
-      }
+      SAFEPATH_GEOLOCATION_OPTIONS
     );
   }
 

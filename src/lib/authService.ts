@@ -5,6 +5,7 @@ import {
   verifyPasswordResetCode,
   confirmPasswordReset,
   signOut,
+  deleteUser,
   onAuthStateChanged,
   User
 } from 'firebase/auth';
@@ -180,7 +181,71 @@ export function getAuthErrorMessage(error: any): string {
       return 'Příliš mnoho neúspěšných pokusů. Zkuste to prosím za chvíli.';
     case 'auth/network-request-failed':
       return 'Chyba připojení k internetu. Zkontrolujte síťové připojení.';
+    case 'auth/requires-recent-login':
+      return 'Pro trvalé smazání účtu se prosím nejprve odhlaste a znovu přihlaste.';
     default:
       return error.message || 'Nastala chyba při ověřování. Zkuste to prosím znovu.';
+  }
+}
+
+/**
+ * Trvale smaže účet rodiče, spárovaná sezení dětí ve Firebase i lokální data v prohlížeči.
+ * Ošetřuje případný požadavek Firebase Auth na čerstvé přihlášení (auth/requires-recent-login).
+ */
+export async function deleteParentAccountAndData(): Promise<void> {
+  const user = auth.currentUser;
+  const codesToDelete = new Set<string>();
+
+  if (typeof window !== 'undefined') {
+    const pairedLocal = window.localStorage.getItem('safepath_paired_child_code');
+    const childLocal = window.localStorage.getItem('safepath_child_code');
+    if (pairedLocal) codesToDelete.add(pairedLocal);
+    if (childLocal) codesToDelete.add(childLocal);
+  }
+
+  if (user) {
+    try {
+      const pairedCodes = await getPairedChildren(user.uid);
+      pairedCodes.forEach((c) => codesToDelete.add(c));
+    } catch {
+      // Pokračovat i při výpadku čtení seznamu
+    }
+
+    await Promise.all(
+      Array.from(codesToDelete).map((code) =>
+        remove(ref(db, `sessions/${code}`)).catch(() => undefined)
+      )
+    );
+
+    try {
+      await remove(ref(db, `users/${user.uid}`));
+    } catch {
+      // Pokračovat ke smazání Auth účtu
+    }
+
+    try {
+      await deleteUser(user);
+    } catch (err: any) {
+      if (err?.code === 'auth/requires-recent-login') {
+        throw new Error('Pro trvalé smazání účtu se prosím nejprve odhlaste a znovu přihlaste (bezpečnostní ověření).');
+      }
+      throw err;
+    }
+  } else {
+    await Promise.all(
+      Array.from(codesToDelete).map((code) =>
+        remove(ref(db, `sessions/${code}`)).catch(() => undefined)
+      )
+    );
+  }
+
+  if (typeof window !== 'undefined') {
+    window.localStorage.clear();
+  }
+
+  try {
+    await signOut(auth);
+  } catch {
+    // Účet již mohl být smazán
   }
 }

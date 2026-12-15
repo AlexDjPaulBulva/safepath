@@ -50,7 +50,7 @@ export function SafePassCrisisPortal({ childCode, onContinueToApp }: SafePassCri
         setGpsStatus('error');
         setGpsErrorMsg('Poloha nebyla povolena. Můžete zadat název místa nebo adresu ručně níže.');
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
     );
   };
 

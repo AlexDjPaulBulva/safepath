@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { 
+import {
   startChildSession, 
-  startGpsStreaming, 
   getChildSession 
 } from '../lib/liveSync';
+import { SAFEPATH_GEOLOCATION_OPTIONS } from '../lib/geolocation';
 import {
   registerParent,
   loginParent,
@@ -67,17 +67,15 @@ export function AuthModal({
   const [parentConnectLoading, setParentConnectLoading] = useState(false);
   const [parentConnectError, setParentConnectError] = useState<string | null>(null);
 
-  // Globální Zustand store
-  const { 
-    setActiveMode, 
-    setPairedChildCode, 
-    pairedChildCode,
-    setMyChildCode,
-    currentUser,
-    setCurrentUser,
-    pairedChildrenList,
-    setPairedChildrenList
-  } = useAppStore();
+  // Globální Zustand store (selektory zabraňují zbytečným re-renderům při změně jiných polí)
+  const setActiveMode = useAppStore((state) => state.setActiveMode);
+  const setPairedChildCode = useAppStore((state) => state.setPairedChildCode);
+  const pairedChildCode = useAppStore((state) => state.pairedChildCode);
+  const setMyChildCode = useAppStore((state) => state.setMyChildCode);
+  const currentUser = useAppStore((state) => state.currentUser);
+  const setCurrentUser = useAppStore((state) => state.setCurrentUser);
+  const pairedChildrenList = useAppStore((state) => state.pairedChildrenList);
+  const setPairedChildrenList = useAppStore((state) => state.setPairedChildrenList);
 
   // Právní disclaimer pro rodiče a smluvní podmínky
   const [disclaimerAccepted, setDisclaimerAccepted] = useState<boolean>(() => {
@@ -178,7 +176,7 @@ export function AuthModal({
           navigator.geolocation.getCurrentPosition(
             (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
             () => resolve({ lat: 50.0755, lng: 14.4378 }),
-            { timeout: 4000, enableHighAccuracy: true }
+            SAFEPATH_GEOLOCATION_OPTIONS
           );
         } else {
           resolve({ lat: 50.0755, lng: 14.4378 });
@@ -189,7 +187,7 @@ export function AuthModal({
     try {
       const coords = await getInitialCoords();
       await startChildSession(code, coords);
-      startGpsStreaming(code);
+      setMyChildCode(code);
       
       localStorage.setItem('safepath_mode', 'child');
       setActiveMode('child');
@@ -406,11 +404,12 @@ export function AuthModal({
 
         {/* Hlavička aplikace */}
         <div className="text-center mb-5 sm:mb-6">
-          <div className="inline-flex items-center space-x-2 sm:space-x-3 mb-1.5 sm:mb-2">
-            <div className="relative flex h-5 w-5 sm:h-6 sm:w-6">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-5 w-5 sm:h-6 sm:w-6 bg-emerald-500"></span>
-            </div>
+          <div className="inline-flex items-center gap-2.5 sm:gap-3 mb-1.5 sm:mb-2">
+            <img
+              src="/icons/icon-192.png"
+              alt="SafePath logo"
+              className="w-8 h-8 rounded-lg border border-slate-700/80 object-cover shrink-0 shadow-sm"
+            />
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">SafePath</h1>
           </div>
           <p className="text-slate-400 text-xs sm:text-sm">Autentizace a živý dohled pro bezpečný návrat domů</p>
