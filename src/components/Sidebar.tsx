@@ -900,7 +900,7 @@ export const Sidebar = React.memo(function Sidebar({
                 <span className="truncate text-left">
                   {isNightMode
                     ? '🌙 Noční režim: upřednostňuji osvětlené třídy a MHD'
-                    : '☀️ Denní režim (klepněte pro test 🌙 Nočního režimu)'}
+                    : '☀️ Denní režim (přepnout na noční)'}
                 </span>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-900/80 border border-slate-700 shrink-0">
                   {nightModeSetting === 'auto' ? 'Auto' : (nightModeSetting === 'night' ? 'Noc' : 'Den')}
