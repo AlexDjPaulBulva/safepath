@@ -1774,7 +1774,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   }, [liveEntities, isMapLoaded]);
 
   return (
-    <div className="relative w-full h-full overflow-hidden select-none bg-[#f8f4f0]">
+    <div className="relative w-full h-full map-viewport-height overflow-hidden select-none bg-[#f8f4f0]">
       {/* Plátno MapLibre GL WebGL mapy pevně roztažené přes celou plochu se světlým neutrálním podkladem */}
       <div id="map" ref={mapContainerRef} className="w-full h-full map-viewport-height bg-[#f8f4f0]" style={{ backgroundColor: '#f8f4f0' }} />
 
