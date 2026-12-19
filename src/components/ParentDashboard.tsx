@@ -858,7 +858,7 @@ export function ParentDashboard({
           setRoutingError(message);
         }
       } finally {
-        if (currentRequestId === globalRequestIdRef.current) {
+        if (currentRequestId === globalRequestIdRef.current || controller.signal.aborted) {
           setLoading(false);
           setIsRoutingLoading(false);
         }

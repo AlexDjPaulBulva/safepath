@@ -775,6 +775,9 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       if (!isBaseStyleIntact(map)) {
         ensureBaseStyleAndLayers(map);
       }
+      if (validCoordsRef.current?.length >= 2 || transitOverlayRef.current?.transitRoute) {
+        syncRouteLayersOnMap(map, false);
+      }
     });
 
     // Zotavení vlastních canvas ikon (zebry, červené vykřičníky, kamery/přechody), pokud je MapLibre vyžádá po reloadu stylu
@@ -803,15 +806,21 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       ensureBaseStyleAndLayers(map);
     });
 
-    // Obnovení WebGL kontextu při ztrátě (např. při extrémně rychlém přepínání oken/záložek)
+    // Obnovení WebGL kontextu při ztrátě (např. na mobilu při přepínání oken/WebView)
     const canvas = map.getCanvas();
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      console.warn('SafePath: WebGL context ztracen, čekám na obnovení...');
+    };
     const handleContextRestored = () => {
       console.warn('SafePath: WebGL context obnoven, obnovuji styl a vrstvy...');
+      map.resize();
       resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       syncRouteLayersOnMap(map, false);
       drawFastestRoute(map);
     };
+    canvas.addEventListener('webglcontextlost', handleContextLost);
     canvas.addEventListener('webglcontextrestored', handleContextRestored);
 
     // Uživatelský zámek kamery pro zamezení gumového zoomu (Rubberbanding)
@@ -854,6 +863,24 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     };
     window.addEventListener('resize', handleResize);
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && mapRef.current) {
+        mapRef.current.resize();
+        syncRouteLayersOnMap(mapRef.current, false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        if (mapRef.current) {
+          mapRef.current.resize();
+        }
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
     // Záložní přepočet rozměrů pro pomalejší WebView (Instagram, Facebook in-app prohlížeče)
     const resizeTimer1 = setTimeout(() => {
       if (mapRef.current) mapRef.current.resize();
@@ -870,8 +897,14 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     return () => {
       attribButtonEl?.removeEventListener('click', handleAttribButtonClick);
       map.off('sourcedata', collapseAttributionIfUntouched);
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
       clearTimeout(resizeTimer1);
       clearTimeout(resizeTimer2);
       clearTimeout(resizeTimer3);
@@ -1732,7 +1765,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   return (
     <div className="relative w-full h-full overflow-hidden select-none bg-[#f8f4f0]">
       {/* Plátno MapLibre GL WebGL mapy pevně roztažené přes celou plochu se světlým neutrálním podkladem */}
-      <div id="map" ref={mapContainerRef} className="w-full h-full absolute inset-0 bg-[#f8f4f0]" style={{ backgroundColor: '#f8f4f0' }} />
+      <div id="map" ref={mapContainerRef} className="w-full h-full map-viewport-height absolute inset-0 bg-[#f8f4f0]" style={{ backgroundColor: '#f8f4f0' }} />
 
       {/* Tlačítko Course-Up: "Sledovat směr chůze" (3D rotace mapy s pohledem chodce) */}
       <button

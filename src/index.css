@@ -94,6 +94,13 @@ select,
   background-color: #f8f4f0 !important;
 }
 
+.map-viewport-height {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
 /* MapLibre markery vždy navrchu nad podkladovým plátnem s kompaktní přirozenou šířkou a bez ořezávání textu */
 .maplibregl-marker {
   z-index: 50 !important;
