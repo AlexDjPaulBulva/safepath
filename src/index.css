@@ -95,10 +95,23 @@ select,
 }
 
 .map-viewport-height {
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
   min-height: 100vh;
   min-height: 100dvh;
+  z-index: 0;
+}
+
+@media (min-width: 768px) {
+  .map-viewport-height {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
 }
 
 /* MapLibre markery vždy navrchu nad podkladovým plátnem s kompaktní přirozenou šířkou a bez ořezávání textu */

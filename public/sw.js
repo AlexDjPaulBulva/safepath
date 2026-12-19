@@ -1,4 +1,4 @@
-const STATIC_CACHE = 'safepath-static-v1';
+const STATIC_CACHE = 'safepath-static-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
