@@ -1,7 +1,5 @@
-const STATIC_CACHE = 'safepath-static-v2';
+const STATIC_CACHE = 'safepath-static-v3';
 const SHELL_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.webmanifest',
   '/favicon.png',
   '/icons/icon-192.png',
@@ -55,9 +53,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Pouze statické soubory vlastního shellu (assets, ikony, manifest, favicon)
+  // Pouze statické ikony a manifest (JS/CSS hashované bundly necháme na HTTP cache prohlížeče, aby Safari nikdy nedostalo nekompatibilní verzi)
   const isStaticAsset =
-    url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/icons/') ||
     url.pathname === '/favicon.png' ||
     url.pathname === '/manifest.webmanifest';
