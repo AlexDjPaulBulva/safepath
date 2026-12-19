@@ -33,7 +33,7 @@ export function LegalGateModal({ onAccepted }: { onAccepted?: () => void }) {
   return (
     <>
       <div
-        className="fixed inset-0 z-[10050] bg-slate-950/92 flex items-center justify-center p-4 font-sans"
+        className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 font-sans pointer-events-auto overflow-y-auto touch-manipulation"
         role="dialog"
         aria-modal="true"
         aria-label="Souhlas s podmínkami užívání SafePath"
@@ -55,12 +55,12 @@ export function LegalGateModal({ onAccepted }: { onAccepted?: () => void }) {
             </div>
           </div>
 
-          <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 hover:border-slate-700 cursor-pointer select-none transition-colors">
+          <label className="flex items-start gap-3 p-4 rounded-2xl bg-slate-950/80 border border-slate-800 hover:border-slate-700 cursor-pointer select-none transition-colors touch-manipulation">
             <input
               type="checkbox"
               checked={isChecked}
               onChange={(e) => setIsChecked(e.target.checked)}
-              className="mt-0.5 h-5 w-5 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500 shrink-0 cursor-pointer"
+              className="mt-0.5 h-5 w-5 min-w-[20px] min-h-[20px] rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500 shrink-0 cursor-pointer touch-manipulation"
             />
             <span className="text-xs sm:text-[13px] text-slate-200 leading-relaxed">
               Souhlasím s{' '}

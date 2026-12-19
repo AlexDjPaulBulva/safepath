@@ -974,31 +974,6 @@ export function AuthModal({
               </div>
             )}
 
-            {/* Důležité právní upozornění */}
-            {!disclaimerAccepted && (
-              <div className="mt-4 p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs shadow-lg leading-relaxed">
-                <p className="mb-2 text-amber-200/90 font-medium">
-                  „Aplikace SafePath poskytuje doporučené koridory na základě dostupných městských dat. Trasa má orientační charakter a nenahrazuje dohled rodičů ani pravidla silničního provozu.“
-                </p>
-                <label className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white select-none">
-                  <input
-                    type="checkbox"
-                    checked={hasCheckedConsent}
-                    onChange={(e) => {
-                      setHasCheckedConsent(e.target.checked);
-                      if (e.target.checked) {
-                        localStorage.setItem('safepath_disclaimer_accepted', 'true');
-                        setDisclaimerAccepted(true);
-                      }
-                    }}
-                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
-                  />
-                  <span className="text-[11px] font-medium leading-tight text-amber-100/90">
-                    Rozumím a beru na vědomí.
-                  </span>
-                </label>
-              </div>
-            )}
           </div>
         )}
       </div>
