@@ -1763,9 +1763,13 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         }`}
         title={isCourseUp ? 'Vypnout sledování směru (srovnat na sever)' : 'Sledovat směr chůze'}
       >
-        <span className={isCourseUp ? 'animate-pulse text-sm' : 'text-sm'}>🧭</span>
+        <svg className={`w-4 h-4 shrink-0 ${isCourseUp ? 'animate-pulse' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+        </svg>
+        <span className="sm:hidden font-semibold">Směr</span>
         <span className="hidden sm:inline font-semibold">
-          {isCourseUp ? 'Sledování směru chůze' : 'Sledovat směr chůze'}
+          Sledovat směr chůze
         </span>
       </button>
 

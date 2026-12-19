@@ -114,18 +114,23 @@ export function SafeHavenButton({
         }`}
         title="Vyhledat nejbližší nepřetržitý bezpečný úkryt (lékárna, policie, metro, čerpací stanice)"
       >
-        <div className="relative flex items-center justify-center w-7 h-7 max-sm:w-6 max-sm:h-6 bg-white/25 rounded-xl text-lg max-sm:text-base">
-          {activeHaven ? '✕' : '🛡️'}
+        <div className="relative flex items-center justify-center w-7 h-7 max-sm:w-6 max-sm:h-6 bg-white/25 rounded-xl text-white">
+          {activeHaven ? (
+            <span className="text-sm font-black">✕</span>
+          ) : (
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          )}
           {!activeHaven && (
             <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-amber-400 rounded-full animate-ping"></span>
           )}
         </div>
         <div className="flex flex-col text-left">
-          <span className="text-xs max-sm:text-[10px] uppercase tracking-wider font-black text-rose-100 leading-tight">
-            {activeHaven ? 'UKONČIT NOUZI' : 'Nouzový úkryt'}
-          </span>
-          <span className="text-sm max-sm:text-xs font-extrabold text-white leading-tight whitespace-nowrap">
-            {isSearching ? 'Hledám...' : activeHaven ? 'Obnovit trasu' : 'SAFE HAVEN (SOS)'}
+          <span className="text-sm max-sm:text-xs font-extrabold text-white leading-tight whitespace-nowrap tracking-wide">
+            {isSearching ? 'Hledám...' : activeHaven ? 'UKONČIT NOUZI' : 'SOS ÚKRYT'}
           </span>
         </div>
       </motion.button>

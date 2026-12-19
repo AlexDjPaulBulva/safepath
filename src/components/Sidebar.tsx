@@ -689,7 +689,7 @@ export const Sidebar = React.memo(function Sidebar({
                 }
                 return (
                   <span className="truncate text-slate-300">
-                    Klepněte pro zadání ODKUD / KAM nebo vyberte body v mapě
+                    Kam vyrazíme?
                   </span>
                 );
               })()}
@@ -712,25 +712,34 @@ export const Sidebar = React.memo(function Sidebar({
                 <button
                   type="button"
                   onClick={() => handleSelectStartCoords?.(50.0650, 14.4300, 'Domov (Pod Karlovem)')}
-                  className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1"
+                  className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1.5"
                 >
-                  <span>🏠</span>
+                  <svg className="w-3.5 h-3.5 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    <polyline points="9 22 9 12 15 12 15 22" />
+                  </svg>
                   <span>Domov</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelectEndCoords?.(50.0820, 14.4450, 'Škola (Kubelíkova)')}
-                  className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1"
+                  className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1.5"
                 >
-                  <span>🎒</span>
+                  <svg className="w-3.5 h-3.5 shrink-0 text-blue-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                    <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                  </svg>
                   <span>Škola</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSheetState('expanded')}
-                  className="py-2 px-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 text-[11px] font-bold text-white flex items-center justify-center gap-1"
+                  className="py-2 px-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 text-[11px] font-bold text-white flex items-center justify-center gap-1.5"
                 >
-                  <span>🔍</span>
+                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
                   <span>Hledat</span>
                 </button>
               </div>
