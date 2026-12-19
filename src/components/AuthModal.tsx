@@ -425,7 +425,12 @@ export function AuthModal({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <span className="text-base sm:text-lg">👨‍👩‍👧</span>
+            <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
             <span>Rodičovský dispečink</span>
           </button>
           <button
@@ -436,7 +441,12 @@ export function AuthModal({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <span className="text-base sm:text-lg">🐣</span>
+            <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+              <line x1="9" y1="9" x2="9.01" y2="9" />
+              <line x1="15" y1="9" x2="15.01" y2="9" />
+            </svg>
             <span>Jsem dítě</span>
           </button>
         </div>
@@ -498,7 +508,17 @@ export function AuthModal({
               disabled={childIsEntering}
               className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white font-bold py-4 px-4 rounded-xl text-lg transition-all shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2 active:scale-[0.98]"
             >
-              <span>{childIsEntering ? '⏳' : '🗺️'}</span>
+              {childIsEntering ? (
+                <svg className="w-[18px] h-[18px] shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                </svg>
+              ) : (
+                <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+                  <line x1="9" y1="3" x2="9" y2="18" />
+                  <line x1="15" y1="6" x2="15" y2="21" />
+                </svg>
+              )}
               <span>{childIsEntering ? 'Připojuji GPS...' : 'Vstoupit do mapy'}</span>
             </button>
           </div>
@@ -715,7 +735,17 @@ export function AuthModal({
                       disabled={authLoading}
                       className="w-full bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 text-white font-bold py-3.5 rounded-xl text-base transition-all shadow-lg shadow-cyan-900/30 flex items-center justify-center gap-2 active:scale-[0.98] mt-1"
                     >
-                      <span>{authLoading ? '⏳' : '🔑'}</span>
+                      {authLoading ? (
+                        <svg className="w-[18px] h-[18px] shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                        </svg>
+                      ) : (
+                        <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                          <polyline points="10 17 15 12 10 7" />
+                          <line x1="15" y1="12" x2="3" y2="12" />
+                        </svg>
+                      )}
                       <span>{authLoading ? 'Přihlašuji...' : 'Přihlásit se'}</span>
                     </button>
 
