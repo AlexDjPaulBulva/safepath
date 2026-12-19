@@ -370,12 +370,12 @@ export function AuthModal({
 
   // Vstup do aplikace bez spárování
   const handleEnterParentWithoutPairing = () => {
-    if (!disclaimerAccepted && !hasCheckedConsent) {
-      setAuthError('Před vstupem do mapy musíte potvrdit právní upozornění níže.');
-      return;
+    try {
+      localStorage.setItem('safepath_mode', 'parent');
+      localStorage.setItem('safepath_disclaimer_accepted', 'true');
+    } catch {
+      // Ignorovat v anonymním režimu iOS Safari
     }
-    localStorage.setItem('safepath_mode', 'parent');
-    localStorage.setItem('safepath_disclaimer_accepted', 'true');
     setDisclaimerAccepted(true);
     setActiveMode('parent');
     if (onSelectProfiles) onSelectProfiles(['parent']);
