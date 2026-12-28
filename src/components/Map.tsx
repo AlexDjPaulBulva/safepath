@@ -693,6 +693,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
           summary: fProps.summary,
           recommendation: fProps.recommendation,
           timeOfDay: fProps.timeOfDay,
+          sourceLabel: fProps.sourceLabel,
           severity: Number(fProps.severity),
           lng: hLng,
           lat: hLat

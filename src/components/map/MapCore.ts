@@ -3,6 +3,7 @@ import * as turf from '@turf/turf';
 import { getGlobalCrossingIndex, PedestrianCrossing } from '../../lib/crossings';
 import incidentsData from '../../data/incidents.json';
 import enrichedSafetyData from '../../data/pragueEnrichedSafety.json';
+import pragueOsmHazardsData from '../../data/pragueOsmHazards.json';
 
 export const PRAGUE_CENTER_LNG_LAT: [number, number] = [14.4378, 50.0755];
 
@@ -788,20 +789,38 @@ export interface HazardFeatureItem {
   recommendation: string;
   severity: number;
   timeOfDay: string;
+  sourceLabel: string;
   category: 'incident' | 'cdv' | 'crime_zone';
+}
+
+function normalizeHazardTimeWindow(rawTime?: string, incidentType?: string): string {
+  const t = String(rawTime || '').trim();
+  const typeLower = String(incidentType || '').toLowerCase();
+  if (t.includes('(')) return t;
+  if (typeLower.includes('dopravní') || typeLower.includes('přechod') || typeLower.includes('koliz')) {
+    return 'Ranní a odpolední špička (7–9, 15–18)';
+  }
+  const lower = t.toLowerCase();
+  if (lower.includes('noc') || lower.includes('podvečer') || lower.includes('setmění') || typeLower.includes('podchod') || typeLower.includes('osvětlen')) {
+    return 'Po setmění (17–7)';
+  }
+  if (lower.includes('odpoledne')) {
+    return 'Odpoledne a podvečer (14–20)';
+  }
+  return 'Celodenně';
 }
 
 let cachedHazardsList: HazardFeatureItem[] | null = null;
 
 /**
- * Sestaví sjednocený seznam rizikových míst Prahy (incidenty PČR, kolizní místa CDV a rizikové zóny).
+ * Sestaví sjednocený seznam rizikových míst Prahy (incidenty PČR, kolizní místa CDV, rizikové zóny a statická OSM data pro Prahu 1–15+).
  */
 export function getAllPragueHazards(): HazardFeatureItem[] {
   if (cachedHazardsList) return cachedHazardsList;
 
   const items: HazardFeatureItem[] = [];
 
-  // 1. Hlášené incidenty z incidents.json (krádeže, loupeže, napadení, vandalismus)
+  // 1. Hlášené incidenty z incidents.json (krádeže, loupeže, napadení, vandalismus, rizikové uzly)
   const rawIncidents = Array.isArray(incidentsData)
     ? incidentsData
     : (incidentsData as any)?.incidents || (incidentsData as any)?.features || [];
@@ -813,17 +832,21 @@ export function getAllPragueHazards(): HazardFeatureItem[] {
     const lng = Number(rawLng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
+    const incType = inc.incident_type || 'Bezpečnostní incident';
+    const isTraffic = String(incType).toLowerCase().includes('dopravní') || String(incType).toLowerCase().includes('přechod');
+
     items.push({
       id: String(inc.id || `inc_${idx}`),
       lat: lat > 30 ? lat : lng,
       lng: lat > 30 ? lng : lat,
       title: inc.title || inc.location_name || inc.name || 'Rizikové místo',
-      incidentType: inc.incident_type || 'Bezpečnostní incident',
+      incidentType: incType,
       summary: inc.summary || inc.description || 'Evidovaný bezpečnostní incident v okolí.',
       recommendation: inc.recommendation || 'Doporučujeme využít osvětlené hlavní třídy pod dohledem kamer.',
       severity: Number(inc.severity) || 6,
-      timeOfDay: inc.time_of_day || '',
-      category: 'incident'
+      timeOfDay: normalizeHazardTimeWindow(inc.time_of_day, incType),
+      sourceLabel: inc.source_label || (isTraffic ? 'CDV / Portál nehod • 2025/2026' : 'PČR / Open Data • 2025/2026'),
+      category: isTraffic ? 'cdv' : 'incident'
     });
   });
 
@@ -843,7 +866,8 @@ export function getAllPragueHazards(): HazardFeatureItem[] {
       summary: acc.description || 'Opakovaná srážka nebo zvýšené dopravní riziko pro chodce.',
       recommendation: 'Bezpečná trasa místo obchází po chodnících a světelně řízených přechodech.',
       severity: acc.severity === 'severe' ? 9 : 7,
-      timeOfDay: 'celodenně',
+      timeOfDay: 'Ranní a odpolední špička (7–9, 15–18)',
+      sourceLabel: 'CDV / Portál nehod • 2025/2026',
       category: 'cdv'
     });
   });
@@ -874,8 +898,34 @@ export function getAllPragueHazards(): HazardFeatureItem[] {
       summary: zone.description || 'Oblast se zvýšeným výskytem pouličních incidentů.',
       recommendation: 'Trasa zónu automaticky penalizuje a vede kolem ní po frekventovaných bulvárech.',
       severity: zone.riskLevel === 'high' ? 8 : 6,
-      timeOfDay: 'podvečer a noc',
+      timeOfDay: 'Po setmění (17–7)',
+      sourceLabel: 'PČR / IPR Praha • 2025/2026',
       category: 'crime_zone'
+    });
+  });
+
+  // 4. Statická riziková místa z OpenStreetMap pro celou Prahu 1–15+ (podchody, neosvětlené cesty, tramvajové/neřízené přechody)
+  const osmHazards = Array.isArray(pragueOsmHazardsData) ? pragueOsmHazardsData : [];
+  osmHazards.forEach((item: any, idx: number) => {
+    const rawLat = item.coordinates?.[0];
+    const rawLng = item.coordinates?.[1];
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    const incType = item.incident_type || 'Rizikové místo';
+    items.push({
+      id: String(item.id || `osm_haz_${idx}`),
+      lat,
+      lng,
+      title: item.title || item.location_name || 'Rizikové místo',
+      incidentType: incType,
+      summary: item.summary || 'Rizikový pěší úsek evidovaný v OpenStreetMap.',
+      recommendation: item.recommendation || 'Dbejte zvýšené opatrnosti a upřednostněte osvětlené ulice.',
+      severity: Number(item.severity) || 6,
+      timeOfDay: normalizeHazardTimeWindow(item.time_of_day, incType),
+      sourceLabel: item.source_label || 'OSM / IPR Praha • 2026',
+      category: item.category === 'cdv' ? 'cdv' : 'incident'
     });
   });
 
@@ -971,6 +1021,7 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
           recommendation: h.recommendation,
           severity: h.severity,
           timeOfDay: h.timeOfDay,
+          sourceLabel: h.sourceLabel,
           category: h.category
         },
         geometry: {
@@ -987,7 +1038,7 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
         data: fc,
         cluster: true,
         clusterMaxZoom: 13,
-        clusterRadius: 45
+        clusterRadius: 50
       });
     } else {
       existingSource.setData(fc);
@@ -1005,8 +1056,8 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
           visibility: visibilityVal
         },
         paint: {
-          'circle-color': ['step', ['get', 'point_count'], '#f97316', 5, '#ea580c', 12, '#dc2626'],
-          'circle-radius': ['step', ['get', 'point_count'], 16, 5, 20, 12, 24],
+          'circle-color': ['step', ['get', 'point_count'], '#f97316', 6, '#ea580c', 20, '#dc2626'],
+          'circle-radius': ['step', ['get', 'point_count'], 16, 6, 20, 20, 24, 45, 28],
           'circle-stroke-width': 2.5,
           'circle-stroke-color': '#ffffff',
           'circle-opacity': 0.94
@@ -1350,6 +1401,7 @@ export function buildHazardPopupHtml(
     summary?: string;
     recommendation?: string;
     timeOfDay?: string;
+    sourceLabel?: string;
     severity?: number;
     lng?: number;
     lat?: number;
@@ -1362,7 +1414,8 @@ export function buildHazardPopupHtml(
   const recommendation = escapePopupHtml(
     hazard.recommendation || 'Doporučujeme držet se osvětlených ulic s kamerovým dohledem.'
   );
-  const timeBadge = hazard.timeOfDay ? ` • ${escapePopupHtml(hazard.timeOfDay)}` : '';
+  const timeWindow = escapePopupHtml(normalizeHazardTimeWindow(hazard.timeOfDay, hazard.incidentType));
+  const sourceLabel = escapePopupHtml(hazard.sourceLabel || 'OSM / IPR Praha • 2026');
 
   let avoidanceInfo =
     'Bezpečnostní model SafePath toto místo při výpočtu penalizuje a automaticky upřednostňuje osvětlené ulice s kamerami a řízenými přechody.';
@@ -1390,12 +1443,15 @@ export function buildHazardPopupHtml(
   }
 
   return `
-    <div style="max-width: 260px; font-family: system-ui, -apple-system, sans-serif; padding: 2px;">
+    <div style="max-width: 268px; font-family: system-ui, -apple-system, sans-serif; padding: 2px;">
       <div style="display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 9999px; margin-bottom: 5px;">
-        <span>❗</span><span>${incidentType}${timeBadge}</span>
+        <span>❗</span><span>${incidentType}</span>
       </div>
       <div style="font-size: 12.5px; font-weight: 800; color: #0f172a; line-height: 1.3; margin-bottom: 4px;">
         ${title}
+      </div>
+      <div style="display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 7px; padding: 3px 7px; margin-bottom: 5px;">
+        <span>🕒</span><span>Kdy platí nejvíc: ${timeWindow}</span>
       </div>
       <div style="font-size: 11px; color: #475569; line-height: 1.4; margin-bottom: 6px;">
         ${summary}
@@ -1404,6 +1460,9 @@ export function buildHazardPopupHtml(
         <b style="display: block; margin-bottom: 2px;">🛡️ Proč se mu trasa vyhýbá:</b>
         ${avoidanceInfo}
         <div style="margin-top: 3px; color: #047857;"><i>${recommendation}</i></div>
+      </div>
+      <div style="margin-top: 6px; padding-top: 4px; border-top: 1px solid #e2e8f0; font-size: 9.5px; font-weight: 600; color: #64748b; display: flex; justify-content: space-between; align-items: center;">
+        <span>Zdroj: ${sourceLabel}</span>
       </div>
     </div>
   `;
