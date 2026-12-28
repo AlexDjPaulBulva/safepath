@@ -8,6 +8,9 @@ export const PRAGUE_CENTER_LNG_LAT: [number, number] = [14.4378, 50.0755];
 
 export const MAP_BACKGROUND_COLOR = '#f8f4f0';
 
+export const HAZARDS_SOURCE_ID = 'hazards-incidents-source';
+export const HAZARDS_CLUSTERS_LAYER_ID = 'hazards-clusters-layer';
+export const HAZARDS_CLUSTER_COUNT_LAYER_ID = 'hazards-cluster-count-layer';
 export const HAZARDS_LAYER_ID = 'hazards-incidents-layer';
 export const ROUTE_SAFE_HAVENS_SOURCE_ID = 'route-safe-havens-source';
 export const ROUTE_SAFE_HAVENS_LAYER_ID = 'route-safe-havens-layer';
@@ -977,36 +980,82 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
       }))
     };
 
-    const existingSource = map.getSource('hazards-incidents-source') as maplibregl.GeoJSONSource | undefined;
+    const existingSource = map.getSource(HAZARDS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     if (!existingSource) {
-      map.addSource('hazards-incidents-source', {
+      map.addSource(HAZARDS_SOURCE_ID, {
         type: 'geojson',
-        data: fc
+        data: fc,
+        cluster: true,
+        clusterMaxZoom: 13,
+        clusterRadius: 45
       });
     } else {
       existingSource.setData(fc);
+    }
+
+    const visibilityVal = visible ? 'visible' : 'none';
+
+    if (!map.getLayer(HAZARDS_CLUSTERS_LAYER_ID)) {
+      map.addLayer({
+        id: HAZARDS_CLUSTERS_LAYER_ID,
+        type: 'circle',
+        source: HAZARDS_SOURCE_ID,
+        filter: ['has', 'point_count'],
+        layout: {
+          visibility: visibilityVal
+        },
+        paint: {
+          'circle-color': ['step', ['get', 'point_count'], '#f97316', 5, '#ea580c', 12, '#dc2626'],
+          'circle-radius': ['step', ['get', 'point_count'], 16, 5, 20, 12, 24],
+          'circle-stroke-width': 2.5,
+          'circle-stroke-color': '#ffffff',
+          'circle-opacity': 0.94
+        }
+      });
+    } else if (map.getLayoutProperty(HAZARDS_CLUSTERS_LAYER_ID, 'visibility') !== visibilityVal) {
+      map.setLayoutProperty(HAZARDS_CLUSTERS_LAYER_ID, 'visibility', visibilityVal);
+    }
+
+    if (!map.getLayer(HAZARDS_CLUSTER_COUNT_LAYER_ID)) {
+      map.addLayer({
+        id: HAZARDS_CLUSTER_COUNT_LAYER_ID,
+        type: 'symbol',
+        source: HAZARDS_SOURCE_ID,
+        filter: ['has', 'point_count'],
+        layout: {
+          'text-field': ['get', 'point_count_abbreviated'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 12,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+          visibility: visibilityVal
+        },
+        paint: {
+          'text-color': '#ffffff'
+        }
+      });
+    } else if (map.getLayoutProperty(HAZARDS_CLUSTER_COUNT_LAYER_ID, 'visibility') !== visibilityVal) {
+      map.setLayoutProperty(HAZARDS_CLUSTER_COUNT_LAYER_ID, 'visibility', visibilityVal);
     }
 
     if (!map.getLayer(HAZARDS_LAYER_ID)) {
       map.addLayer({
         id: HAZARDS_LAYER_ID,
         type: 'symbol',
-        source: 'hazards-incidents-source',
-        minzoom: 12,
+        source: HAZARDS_SOURCE_ID,
+        filter: ['!', ['has', 'point_count']],
         layout: {
           'icon-image': 'hazard-exclamation-icon',
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.72, 13.5, 0.86, 16, 1.02, 18, 1.14],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.66, 12, 0.74, 13.5, 0.86, 16, 1.02, 18, 1.14],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'symbol-sort-key': 100,
           'icon-padding': 2,
-          'visibility': visible ? 'visible' : 'none'
+          visibility: visibilityVal
         }
       });
-    } else {
-      if (map.getLayoutProperty(HAZARDS_LAYER_ID, 'visibility') !== (visible ? 'visible' : 'none')) {
-        map.setLayoutProperty(HAZARDS_LAYER_ID, 'visibility', visible ? 'visible' : 'none');
-      }
+    } else if (map.getLayoutProperty(HAZARDS_LAYER_ID, 'visibility') !== visibilityVal) {
+      map.setLayoutProperty(HAZARDS_LAYER_ID, 'visibility', visibilityVal);
     }
   } catch (err) {
     console.warn('MapCore: Chyba při aktualizaci vrstvy rizikových míst:', err);

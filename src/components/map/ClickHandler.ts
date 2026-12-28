@@ -13,6 +13,8 @@ export function setupMapClickHandler(
     // Pokud uživatel klikl na interaktivní WebGL vrstvy (červené vykřičníky, kamery/přechody/úkryty, živé entity), otevře se popup a neměníme trasu
     try {
       const interactiveLayers = [
+        'hazards-clusters-layer',
+        'hazards-cluster-count-layer',
         'hazards-incidents-layer',
         'route-safe-havens-layer',
         'route-corridor-points-layer',

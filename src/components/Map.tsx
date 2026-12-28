@@ -38,6 +38,8 @@ import {
   RASTER_FALLBACK_STYLE,
   MAP_ATTRIBUTION_OPTIONS,
   OPTIMAL_MAP_MAX_ZOOM,
+  HAZARDS_SOURCE_ID,
+  HAZARDS_CLUSTERS_LAYER_ID,
   HAZARDS_LAYER_ID,
   ROUTE_SAFE_HAVENS_LAYER_ID,
   CORRIDOR_POINTS_LAYER_ID,
@@ -718,11 +720,32 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       });
     };
 
+    const openHazardCluster = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      const feature = e.features?.[0];
+      if (!feature || feature.geometry.type !== 'Point') return;
+      const clusterId = Number(feature.properties?.cluster_id);
+      if (!Number.isFinite(clusterId)) return;
+      const source = map.getSource(HAZARDS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (!source || typeof source.getClusterExpansionZoom !== 'function') return;
+      const [cLng, cLat] = feature.geometry.coordinates as [number, number];
+      source.getClusterExpansionZoom(clusterId)
+        .then((zoom) => {
+          map.easeTo({
+            center: [cLng, cLat],
+            zoom: Math.min(Math.max(zoom, map.getZoom() + 1), 16),
+            duration: 450
+          });
+        })
+        .catch(() => undefined);
+    };
+
+    bindInteractiveCursor(HAZARDS_CLUSTERS_LAYER_ID);
     bindInteractiveCursor(HAZARDS_LAYER_ID);
     bindInteractiveCursor(ROUTE_SAFE_HAVENS_LAYER_ID);
     bindInteractiveCursor(CORRIDOR_POINTS_LAYER_ID);
     bindInteractiveCursor(LIVE_ENTITIES_LAYER_ID);
 
+    map.on('click', HAZARDS_CLUSTERS_LAYER_ID, openHazardCluster);
     map.on('click', HAZARDS_LAYER_ID, openHazardPopup);
     map.on('click', ROUTE_SAFE_HAVENS_LAYER_ID, openGeoFeaturePopup);
     map.on('click', CORRIDOR_POINTS_LAYER_ID, openGeoFeaturePopup);
