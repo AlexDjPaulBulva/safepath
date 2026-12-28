@@ -1038,7 +1038,7 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
         data: fc,
         cluster: true,
         clusterMaxZoom: 13,
-        clusterRadius: 50
+        clusterRadius: 70
       });
     } else {
       existingSource.setData(fc);
@@ -1056,11 +1056,11 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
           visibility: visibilityVal
         },
         paint: {
-          'circle-color': ['step', ['get', 'point_count'], '#f97316', 6, '#ea580c', 20, '#dc2626'],
-          'circle-radius': ['step', ['get', 'point_count'], 16, 6, 20, 20, 24, 45, 28],
-          'circle-stroke-width': 2.5,
+          'circle-color': ['step', ['get', 'point_count'], '#f97316', 8, '#ea580c', 25, '#dc2626'],
+          'circle-radius': ['step', ['get', 'point_count'], 11, 8, 13.5, 25, 16, 60, 18],
+          'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
-          'circle-opacity': 0.94
+          'circle-opacity': 0.78
         }
       });
     } else if (map.getLayoutProperty(HAZARDS_CLUSTERS_LAYER_ID, 'visibility') !== visibilityVal) {
@@ -1076,7 +1076,7 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
         layout: {
           'text-field': ['get', 'point_count_abbreviated'],
           'text-font': ['Noto Sans Bold'],
-          'text-size': 12,
+          'text-size': 10,
           'text-allow-overlap': true,
           'text-ignore-placement': true,
           visibility: visibilityVal
@@ -1097,12 +1097,15 @@ export function updateHazardsOverlayLayer(map: maplibregl.Map, visible: boolean 
         filter: ['!', ['has', 'point_count']],
         layout: {
           'icon-image': 'hazard-exclamation-icon',
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.66, 12, 0.74, 13.5, 0.86, 16, 1.02, 18, 1.14],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.44, 12, 0.5, 13.5, 0.56, 16, 0.66, 18, 0.74],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'symbol-sort-key': 100,
           'icon-padding': 2,
           visibility: visibilityVal
+        },
+        paint: {
+          'icon-opacity': 0.92
         }
       });
     } else if (map.getLayoutProperty(HAZARDS_LAYER_ID, 'visibility') !== visibilityVal) {

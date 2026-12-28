@@ -17,7 +17,6 @@ import { SafetyReveal } from '../types/safety';
 import { useVoiceNavigation } from '../hooks/useVoiceNavigation';
 import { useCompassHeading } from '../hooks/useCompassHeading';
 import { AudioNavToggle } from './AudioNavToggle';
-import { SafePassModal } from './SafePassModal';
 import { MapErrorBoundary, MapErrorFallback } from './MapErrorBoundary';
 import {
   renderRoute,
@@ -196,7 +195,10 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
   const [isCourseUp, setIsCourseUp] = useState(false);
-  const fpsBadgeRef = useRef<HTMLDivElement | null>(null);
+  const [showHazards, setShowHazards] = useState(true);
+  const effectiveShowHazards = showHazards && props.layers?.incidents !== false;
+  const effectiveShowHazardsRef = useRef(effectiveShowHazards);
+  effectiveShowHazardsRef.current = effectiveShowHazards;
   const lastFittedRouteIdRef = useRef<string | null>(null);
   const userInteractedRef = useRef<boolean>(false);
 
@@ -407,7 +409,6 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     (childData?.battery !== undefined && childData.battery <= 15 && childData.charging !== true)
   );
 
-  const [showSafePassModal, setShowSafePassModal] = useState<boolean>(false);
   const [isHeartbeatLost, setIsHeartbeatLost] = useState<boolean>(false);
   const [minutesSinceLastSeen, setMinutesSinceLastSeen] = useState<number>(0);
   const [gpsTimedOut, setGpsTimedOut] = useState<boolean>(false);
@@ -536,34 +537,6 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     accuracy: currentNavPosition?.accuracy ?? props.userLocation?.accuracy,
     minWalkingSpeedMps: 0.5
   });
-
-  // Lehký DEV ukazatel FPS aktualizovaný přímo přes DOM ref bez jakýchkoli React re-renderů (v produkci zcela vypnuto)
-  useEffect(() => {
-    if (import.meta.env.PROD || !import.meta.env.DEV) return;
-    let rafId = 0;
-    let frameCount = 0;
-    let lastTime = performance.now();
-
-    const tick = (now: number) => {
-      frameCount++;
-      const elapsed = now - lastTime;
-      if (elapsed >= 500) {
-        const fps = Math.round((frameCount * 1000) / elapsed);
-        if (fpsBadgeRef.current) {
-          fpsBadgeRef.current.textContent = `${fps} FPS`;
-          fpsBadgeRef.current.style.color = fps >= 50 ? '#34d399' : (fps >= 30 ? '#fbbf24' : '#f87171');
-        }
-        frameCount = 0;
-        lastTime = now;
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafId);
-    };
-  }, []);
 
   // Pomocná funkce pro zaručené vykreslení vrstvy nejrychlejší alternativní trasy
   const drawFastestRoute = (map: maplibregl.Map) => {
@@ -758,7 +731,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
-      updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+      updateHazardsOverlayLayer(map, effectiveShowHazardsRef.current);
       updateRouteSafeHavensLayer(map, routeSafeHavensRef.current);
       updateCorridorPointsLayer(map, corridorGeoFeaturesRef.current);
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
@@ -782,7 +755,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       resetRouteRenderCache(map);
       ensureBaseStyleAndLayers(map);
       updateCrossingsOverlayData(map);
-      updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
+      updateHazardsOverlayLayer(map, effectiveShowHazardsRef.current);
       updateRouteSafeHavensLayer(map, routeSafeHavensRef.current);
       updateCorridorPointsLayer(map, corridorGeoFeaturesRef.current);
       updateLiveEntitiesLayer(map, liveEntitiesRef.current);
@@ -1221,8 +1194,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !isMapLoaded) return;
-    updateHazardsOverlayLayer(map, props.layers?.incidents !== false);
-  }, [isMapLoaded, props.layers?.incidents]);
+    updateHazardsOverlayLayer(map, effectiveShowHazards);
+  }, [isMapLoaded, effectiveShowHazards]);
 
   // Podpora pro volitelnou linku nejrychlejší alternativní trasy
   useEffect(() => {
@@ -1836,6 +1809,36 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         </span>
       </button>
 
+      {/* Malý přepínač viditelnosti vrstvy rizikových bodů (Eye / EyeOff) */}
+      {!isSos && props.layers?.incidents !== false && (
+        <button
+          type="button"
+          onClick={() => setShowHazards((prev) => !prev)}
+          aria-pressed={showHazards}
+          aria-label={showHazards ? 'Skrýt rizikové body' : 'Zobrazit rizikové body'}
+          title={showHazards ? 'Skrýt rizikové body na mapě' : 'Zobrazit rizikové body na mapě'}
+          className={`absolute ${props.isChildView ? 'top-[216px]' : 'top-[108px]'} right-3 md:top-[176px] md:right-[16px] z-[400] h-8 w-8 rounded-lg shadow-lg border flex items-center justify-center transition-all active:scale-95 ${
+            showHazards
+              ? 'bg-slate-900/95 text-rose-400 border-rose-500/40 hover:bg-slate-800 hover:text-rose-300'
+              : 'bg-slate-900/90 text-slate-400 border-slate-700/90 hover:bg-slate-800 hover:text-slate-200'
+          }`}
+        >
+          {showHazards ? (
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          ) : (
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+              <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+              <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+              <path d="m2 2 20 20" />
+            </svg>
+          )}
+        </button>
+      )}
+
       {/* Stavový pruh při výběru bodů trasy (kompletně skryt během SOS nebo pokud existuje start i cíl NEBO vypočtená trasa) */}
       {!isSos && showSelectionBanner && (
         <div
@@ -1969,7 +1972,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         </div>
       )}
 
-      {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování + DEV FPS ukazatel */}
+      {/* Minimalistická stavová pilulka spárovaného dítěte / režimu plánování */}
       {isParentMode && !props.isChildView && (
         <div className="absolute top-3 left-3 z-[400] hidden sm:flex items-center gap-2">
           <div className="flex items-center gap-2 bg-slate-900/95 border border-slate-700/90 px-2.5 py-1 rounded-full shadow-md text-[11px] font-semibold text-slate-200">
@@ -2021,36 +2024,8 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
                 <span>{childData.battery}%</span>
               </span>
             )}
-
-            {pairedCode && (
-              <button
-                type="button"
-                onClick={() => setShowSafePassModal(true)}
-                className="ml-0.5 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.5 rounded-full text-[10px] font-bold transition-colors flex items-center gap-1 active:scale-95"
-                title="SafePath QR"
-              >
-                <span>🏷️</span> SafePath
-              </button>
-            )}
           </div>
-          {!import.meta.env.PROD && import.meta.env.DEV && (
-            <div
-              ref={fpsBadgeRef}
-              className="bg-slate-900/95 border border-slate-700/90 px-2 py-1 rounded-full shadow-md text-[10px] font-mono font-bold text-emerald-400 select-none"
-              title="Živé FPS mapy (DEV)"
-            >
-              -- FPS
-            </div>
-          )}
         </div>
-      )}
-
-      {/* SafePass Modal */}
-      {showSafePassModal && (
-        <SafePassModal
-          childCode={pairedCode || 'SAFE-PASS-DEMO'}
-          onClose={() => setShowSafePassModal(false)}
-        />
       )}
     </div>
   );

@@ -53,9 +53,9 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
         </button>
       </div>
 
-      {/* Mobilní tlačítko SafePass */}
+      {/* Mobilní kompaktní QR tlačítko (bez duplicitního odznaku SafePath) */}
       {onOpenSafePass && (
-        <div 
+        <div
           className="md:hidden fixed z-[1050] transition-all pointer-events-auto"
           style={{
             top: 'calc(0.75rem + env(safe-area-inset-top, 0px))',
@@ -63,29 +63,38 @@ export function Header({ activeProfiles, onOpenModeModal, onBackToMenu, onOpenSa
           }}
         >
           <button
+            type="button"
             onClick={onOpenSafePass}
-            className="h-12 px-3 rounded-full flex items-center justify-center text-white border border-emerald-500/80 shadow-2xl active:scale-90 transition-all select-none bg-emerald-600/95 text-xs font-bold gap-1"
-            title="Můj SafePath"
-            aria-label="Můj SafePath"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-emerald-300 border border-emerald-500/70 shadow-2xl active:scale-90 transition-all select-none"
+            style={{ backgroundColor: 'rgba(15, 23, 42, 0.88)' }}
+            title="Zobrazit QR kartičku SafePath"
+            aria-label="Zobrazit QR kartičku SafePath"
           >
-            <span>🏷️</span>
-            <span>SafePath</span>
+            <svg
+              className="w-5 h-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+              <path d="M14 14h3v3h-3z" />
+              <path d="M21 14v.01" />
+              <path d="M21 21h-4" />
+              <path d="M14 21v-1" />
+              <path d="M21 18h-1" />
+            </svg>
           </button>
         </div>
       )}
 
-      {/* Desktopová lišta přepínače režimu a SafePass (na mobilu skryto) */}
+      {/* Desktopová lišta přepínače režimu (bez duplicitního odznaku SafePath — logo je v levém panelu) */}
       <div className="hidden md:flex absolute top-4 right-4 z-[1000] items-center gap-2 pointer-events-auto">
-        {onOpenSafePass && (
-          <button
-            onClick={onOpenSafePass}
-            className="bg-emerald-600/90 hover:bg-emerald-500 text-white font-bold py-2.5 px-4 rounded-xl shadow-lg transition-all border border-emerald-400 flex items-center gap-1.5 text-sm active:scale-95"
-            title="Zobrazit a vytisknout SafePath QR kartičku na batoh / klíčenku"
-          >
-            <span>🏷️</span>
-            <span>SafePath</span>
-          </button>
-        )}
         <button 
           onClick={onOpenModeModal}
           className="bg-slate-800/95 hover:bg-slate-700 text-white font-bold py-2.5 px-6 rounded-xl shadow-lg transition-all border border-slate-600 flex items-center gap-2"

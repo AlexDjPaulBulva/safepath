@@ -628,7 +628,23 @@ export const Sidebar = React.memo(function Sidebar({
                   }`}
                   title="Přepnout režim MHD + pěšky / Pěšky"
                 >
-                  <span>{travelMode === 'transit' ? '🚋' : '🚶'}</span>
+                  {travelMode === 'transit' ? (
+                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M8 3.1V7a4 4 0 0 0 8 0V3.1" />
+                      <path d="m9 15-1-1" />
+                      <path d="m15 15 1-1" />
+                      <path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z" />
+                      <path d="m8 19-2 3" />
+                      <path d="m16 19 2 3" />
+                    </svg>
+                  ) : (
+                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z" />
+                      <path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z" />
+                      <path d="M16 17h4" />
+                      <path d="M4 13h4" />
+                    </svg>
+                  )}
                   <span>{travelMode === 'transit' ? 'MHD + pěšky' : 'Pěšky'}</span>
                   <RecommendedCheckBadge
                     recommended={safetyRecommendation?.recommendedMode === travelMode}
@@ -811,7 +827,10 @@ export const Sidebar = React.memo(function Sidebar({
                 }}
                 className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/80 text-xs font-medium text-slate-200 transition-all shadow-sm active:scale-95"
               >
-                <span>🏠</span>
+                <svg className="w-3.5 h-3.5 shrink-0 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                  <polyline points="9 22 9 12 15 12 15 22" />
+                </svg>
                 <span>Domov</span>
               </button>
               <button
@@ -822,7 +841,10 @@ export const Sidebar = React.memo(function Sidebar({
                 }}
                 className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/80 text-xs font-medium text-slate-200 transition-all shadow-sm active:scale-95"
               >
-                <span>🎒</span>
+                <svg className="w-3.5 h-3.5 shrink-0 text-blue-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                  <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                </svg>
                 <span>Škola</span>
               </button>
             </div>
@@ -869,7 +891,14 @@ export const Sidebar = React.memo(function Sidebar({
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
                 }`}
               >
-                <span>🚋</span>
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8 3.1V7a4 4 0 0 0 8 0V3.1" />
+                  <path d="m9 15-1-1" />
+                  <path d="m15 15 1-1" />
+                  <path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z" />
+                  <path d="m8 19-2 3" />
+                  <path d="m16 19 2 3" />
+                </svg>
                 <span>MHD + pěšky</span>
                 <RecommendedCheckBadge
                   recommended={safetyRecommendation?.recommendedMode === 'transit'}
@@ -885,7 +914,12 @@ export const Sidebar = React.memo(function Sidebar({
                     : 'text-slate-300 hover:text-white hover:bg-slate-700/70'
                 }`}
               >
-                <span>🚶</span>
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z" />
+                  <path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z" />
+                  <path d="M16 17h4" />
+                  <path d="M4 13h4" />
+                </svg>
                 <span>Pěšky</span>
                 <RecommendedCheckBadge
                   recommended={safetyRecommendation?.recommendedMode === 'walk'}
@@ -1430,7 +1464,26 @@ export const Sidebar = React.memo(function Sidebar({
                 {startPointName || 'Start'} → {endPointName || 'Cíl'}
               </div>
               <div className="text-slate-400 flex items-center gap-2">
-                <span>{travelMode === 'transit' ? '🚋 MHD + pěšky' : '🚶 Pěšky'}</span>
+                <span className="inline-flex items-center gap-1">
+                  {travelMode === 'transit' ? (
+                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M8 3.1V7a4 4 0 0 0 8 0V3.1" />
+                      <path d="m9 15-1-1" />
+                      <path d="m15 15 1-1" />
+                      <path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z" />
+                      <path d="m8 19-2 3" />
+                      <path d="m16 19 2 3" />
+                    </svg>
+                  ) : (
+                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z" />
+                      <path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z" />
+                      <path d="M16 17h4" />
+                      <path d="M4 13h4" />
+                    </svg>
+                  )}
+                  <span>{travelMode === 'transit' ? 'MHD + pěšky' : 'Pěšky'}</span>
+                </span>
                 {routeA && <span>• {routeA.duration} min ({routeA.distance.toFixed(2)} km)</span>}
               </div>
             </div>
