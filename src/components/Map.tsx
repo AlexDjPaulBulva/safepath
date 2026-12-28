@@ -194,7 +194,6 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [isMapLoaded, setIsMapLoaded] = useState(false);
   const [isCourseUp, setIsCourseUp] = useState(false);
-  const [mapDiagError, setMapDiagError] = useState<string | null>(null);
   const fpsBadgeRef = useRef<HTMLDivElement | null>(null);
   const lastFittedRouteIdRef = useRef<string | null>(null);
   const userInteractedRef = useRef<boolean>(false);
@@ -647,9 +646,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
         ...optimalMapOptions
       });
     } catch (initErr: any) {
-      const msg = initErr?.message || 'WebGL inicializace mapy selhala';
       console.error('SafePath: Chyba inicializace MapLibre/WebGL:', initErr);
-      setMapDiagError(`WebGL/Mapa: ${msg}`);
       return;
     }
 
@@ -807,8 +804,6 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     map.on('error', (e: any) => {
       if (e?.error?.message?.includes('abort') || e?.status === 404) return;
       console.warn('SafePath: MapLibre tile/render warning:', e);
-      const errText = e?.error?.message || e?.message || (e?.status ? `HTTP ${e.status}` : 'Chyba vykreslování mapy');
-      setMapDiagError((prev) => prev || `Mapa: ${String(errText).slice(0, 120)}`);
       if (!hasFallenBackToRaster && !map.getStyle()) {
         hasFallenBackToRaster = true;
         map.setStyle(RASTER_FALLBACK_STYLE);
@@ -1777,24 +1772,6 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
     <div className="relative w-full h-full map-viewport-height overflow-hidden select-none bg-[#f8f4f0]">
       {/* Plátno MapLibre GL WebGL mapy pevně roztažené přes celou plochu se světlým neutrálním podkladem */}
       <div id="map" ref={mapContainerRef} className="w-full h-full map-viewport-height bg-[#f8f4f0]" style={{ backgroundColor: '#f8f4f0' }} />
-
-      {/* Dočasná diagnostika chyby mapy/WebGL na mobilu */}
-      {mapDiagError && (
-        <div
-          className="fixed top-14 left-3 right-3 z-[3500] bg-red-950/95 border border-red-500 text-red-100 px-3 py-2 rounded-xl shadow-xl text-[11px] font-bold flex items-center justify-between gap-2 pointer-events-auto"
-          role="alert"
-        >
-          <span className="truncate">{mapDiagError}</span>
-          <button
-            type="button"
-            onClick={() => setMapDiagError(null)}
-            className="text-red-200 hover:text-white px-1.5 py-0.5 rounded bg-red-900/70 shrink-0"
-            aria-label="Zavřít diagnostiku"
-          >
-            ✕
-          </button>
-        </div>
-      )}
 
       {/* Tlačítko Course-Up: "Sledovat směr chůze" (3D rotace mapy s pohledem chodce) */}
       <button

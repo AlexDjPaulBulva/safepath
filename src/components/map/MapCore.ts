@@ -446,13 +446,17 @@ function applyPedestrianRoadAndSidewalkStyling(map: maplibregl.Map): void {
           'line-color': '#fcfaf7',
           'line-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 15.8, 0.96],
           'line-width': [
-            'match',
-            ['get', 'class'],
-            'primary',
-            ['interpolate', ['exponential', 1.2], ['zoom'], 15, 16, 16, 25, 18, 38, 20, 52],
-            ['secondary', 'tertiary'],
-            ['interpolate', ['exponential', 1.2], ['zoom'], 15, 13, 16, 21, 18, 33, 20, 44],
-            ['interpolate', ['exponential', 1.2], ['zoom'], 15, 10, 16, 17, 18, 27, 20, 38]
+            'interpolate',
+            ['exponential', 1.2],
+            ['zoom'],
+            15,
+            ['match', ['get', 'class'], 'primary', 16, ['secondary', 'tertiary'], 13, 10],
+            16,
+            ['match', ['get', 'class'], 'primary', 25, ['secondary', 'tertiary'], 21, 17],
+            18,
+            ['match', ['get', 'class'], 'primary', 38, ['secondary', 'tertiary'], 33, 27],
+            20,
+            ['match', ['get', 'class'], 'primary', 52, ['secondary', 'tertiary'], 44, 38]
           ]
         }
       },
