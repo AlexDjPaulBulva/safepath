@@ -310,13 +310,13 @@ export function findTramRailGeometry(stopWaypoints: [number, number][]): [number
   // Přesné ukotvení koncových bodů ke značkám nástupní a výstupní zastávky
   const boardPt = stopWaypoints[0];
   const alightPt = stopWaypoints[stopWaypoints.length - 1];
-  if (getDistance(cleanedRailCoords[0][0], cleanedRailCoords[0][1], boardPt[0], boardPt[1]) > 2) {
+  if (getDistance(cleanedRailCoords[0][0], cleanedRailCoords[0][1], boardPt[0], boardPt[1]) > 1) {
     cleanedRailCoords.unshift(boardPt);
   } else {
     cleanedRailCoords[0] = boardPt;
   }
   const lastIdx = cleanedRailCoords.length - 1;
-  if (getDistance(cleanedRailCoords[lastIdx][0], cleanedRailCoords[lastIdx][1], alightPt[0], alightPt[1]) > 2) {
+  if (getDistance(cleanedRailCoords[lastIdx][0], cleanedRailCoords[lastIdx][1], alightPt[0], alightPt[1]) > 1) {
     cleanedRailCoords.push(alightPt);
   } else {
     cleanedRailCoords[lastIdx] = alightPt;

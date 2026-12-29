@@ -643,6 +643,8 @@ export function ParentDashboard({
 
     const cachedPair = computedPairCacheRef.current;
     if (cachedPair && cachedPair.pairKey === pairKey) {
+      setIsRoutingLoading(false);
+      setLoading(false);
       applySelectedModeDisplay(
         nextMode,
         cachedPair.requestId,
@@ -858,7 +860,7 @@ export function ParentDashboard({
           setRoutingError(message);
         }
       } finally {
-        if (currentRequestId === globalRequestIdRef.current || controller.signal.aborted) {
+        if (currentRequestId === globalRequestIdRef.current) {
           setLoading(false);
           setIsRoutingLoading(false);
         }

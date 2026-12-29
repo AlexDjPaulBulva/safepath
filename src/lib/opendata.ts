@@ -150,55 +150,8 @@ export interface SafeHavenFeature {
 
 import pragueSafetyCache from '../data/prague_safety_cache.json';
 
-export async function fetchOSMSafeHavens(bbox: BoundingBox): Promise<SafeHavenFeature[]> {
-  const query = `
-    [out:json][timeout:25];
-    (
-      node["amenity"="pharmacy"]["opening_hours"~"24/7"](${bbox.minLat},${bbox.minLng},${bbox.maxLat},${bbox.maxLng});
-      node["amenity"="fuel"](${bbox.minLat},${bbox.minLng},${bbox.maxLat},${bbox.maxLng});
-      node["amenity"="police"](${bbox.minLat},${bbox.minLng},${bbox.maxLat},${bbox.maxLng});
-    );
-    out body;
-  `;
-  const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
-  
-  try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error('Overpass API error');
-    const data = await response.json();
-    
-    return data.elements.map((el: any) => {
-      let type: 'police' | 'pharmacy' | 'fuel' = 'police';
-      let is247 = false;
-      let name = el.tags.name || 'Neznámý záchytný bod';
-      
-      if (el.tags.amenity === 'pharmacy') {
-        type = 'pharmacy';
-        is247 = true;
-        name = el.tags.name || 'Pohotovostní lékárna (24/7)';
-      } else if (el.tags.amenity === 'fuel') {
-        type = 'fuel';
-        is247 = true;
-        name = el.tags.name || 'Čerpací stanice';
-      } else if (el.tags.amenity === 'police') {
-        type = 'police';
-        is247 = true;
-        name = el.tags.name || 'Policejní služebna';
-      }
-
-      return {
-        id: el.id,
-        lat: el.lat,
-        lng: el.lon, // Overpass uses lon
-        type,
-        name,
-        is247,
-        phone: el.tags.phone
-      };
-    });
-  } catch (e) {
-    console.warn('SafeHaven fetch selhal, používám statickou cache.', e);
-    return pragueSafetyCache.sosHavens as SafeHavenFeature[];
-  }
+export async function fetchOSMSafeHavens(_bbox: BoundingBox): Promise<SafeHavenFeature[]> {
+  // Vracíme přímo ověřený statický dataset bezpečných bodů pro Prahu bez selhávajících živých Overpass dotazů
+  return pragueSafetyCache.sosHavens as SafeHavenFeature[];
 }
 

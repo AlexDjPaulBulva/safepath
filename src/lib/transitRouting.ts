@@ -425,13 +425,13 @@ async function fetchTransitStreetGeometry(
       streetPts = trimStopApproachLoops(streetPts, alightPt, 'end');
 
       // Ukotvíme přesně na ikony nástupní a výstupní zastávky bez přepsání uličních lomových bodů
-      if (getDistance(streetPts[0][0], streetPts[0][1], boardPt[0], boardPt[1]) > 2) {
+      if (getDistance(streetPts[0][0], streetPts[0][1], boardPt[0], boardPt[1]) > 1) {
         streetPts.unshift(boardPt);
       } else {
         streetPts[0] = boardPt;
       }
       const lastIdx = streetPts.length - 1;
-      if (getDistance(streetPts[lastIdx][0], streetPts[lastIdx][1], alightPt[0], alightPt[1]) > 2) {
+      if (getDistance(streetPts[lastIdx][0], streetPts[lastIdx][1], alightPt[0], alightPt[1]) > 1) {
         streetPts.push(alightPt);
       } else {
         streetPts[lastIdx] = alightPt;

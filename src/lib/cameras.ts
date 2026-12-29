@@ -112,12 +112,10 @@ async function triggerOptionalBackgroundOverpassFetch(
  * - Nevyžaduje ani nečeká na síťový požadavek.
  */
 export async function fetchOSMCameras(
-  minLat = 50.00, minLng = 14.22, maxLat = 50.18, maxLng = 14.70
+  _minLat = 50.00, _minLng = 14.22, _maxLat = 50.18, _maxLng = 14.70
 ): Promise<OSMSurveillanceFeature[]> {
-  // Volitelný background fetch na pozadí bez await – mapa ani routing nikdy nečekají
-  triggerOptionalBackgroundOverpassFetch(minLat, minLng, maxLat, maxLng).catch(() => {});
-
-  // Okamžitý návrat lokálního bundle datasetu
+  // Používáme okamžitý lokální statický dataset (pragueStaticSafety.json) bez nespolehlivých background Overpass dotazů
+  void triggerOptionalBackgroundOverpassFetch;
   return inMemoryCameras;
 }
 

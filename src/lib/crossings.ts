@@ -1192,64 +1192,8 @@ export async function fetchAndIndexCrossings(
 ): Promise<PedestrianCrossing[]> {
   const bboxKey = `${bbox.south.toFixed(3)},${bbox.west.toFixed(3)},${bbox.north.toFixed(3)},${bbox.east.toFixed(3)}`;
 
-  // Okamžitý lokální výsledek z přednaplněného prostorového indexu
-  const localResult = index.searchInBBox(bbox);
-
-  // Volitelný doplňkový background fetch z Overpass API na pozadí (fire-and-forget)
-  if (!fetchedBBoxes.has(bboxKey)) {
-    fetchedBBoxes.add(bboxKey);
-
-    (async () => {
-      const query = `[out:json][timeout:6];(
-        node["highway"="crossing"](${bbox.south.toFixed(5)},${bbox.west.toFixed(5)},${bbox.north.toFixed(5)},${bbox.east.toFixed(5)});
-        node["crossing"](${bbox.south.toFixed(5)},${bbox.west.toFixed(5)},${bbox.north.toFixed(5)},${bbox.east.toFixed(5)});
-      );out body;`;
-
-      const endpoints = [
-        'https://overpass-api.de/api/interpreter',
-        'https://overpass.kumi.systems/api/interpreter'
-      ];
-
-      for (const ep of endpoints) {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4000);
-          const res = await fetch(`${ep}?data=${encodeURIComponent(query)}`, {
-            signal: controller.signal,
-            headers: { Accept: 'application/json' }
-          });
-          clearTimeout(timer);
-
-          if (res.status === 429) {
-            console.warn('Overpass API vrátilo 429 (Rate Limit). Běžím 100% z lokálního souboru.');
-            break;
-          }
-          if (!res.ok) continue;
-
-          const text = await res.text();
-          if (!text.startsWith('{')) continue;
-
-          const data = JSON.parse(text);
-          if (Array.isArray(data.elements)) {
-            const parsed: PedestrianCrossing[] = [];
-            for (const el of data.elements) {
-              const item = parseOverpassCrossingElement(el);
-              if (item) {
-                parsed.push(item);
-              }
-            }
-            if (parsed.length > 0) {
-              index.load(parsed);
-            }
-            break;
-          }
-        } catch {
-          // Ignorovat síťové výpadky
-        }
-      }
-    })().catch(() => {});
-  }
-
-  // Okamžitě vrátit lokální data bez čekání na Overpass
-  return localResult;
+  // Okamžitý lokální výsledek z přednaplněného prostorového indexu bez selhávajících živých Overpass dotazů
+  void fetchedBBoxes;
+  void parseOverpassCrossingElement;
+  return index.searchInBBox(bbox);
 }

@@ -1275,20 +1275,6 @@ export const Sidebar = React.memo(function Sidebar({
                   {pinFeedback.text}
                 </div>
               )}
-
-              <div className="pt-2 border-t border-slate-700/70">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteAccountError(null);
-                    setIsDeleteAccountModalOpen(true);
-                  }}
-                  className="w-full py-2 px-3 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/50 text-rose-300 hover:text-rose-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <span>🗑️</span>
-                  <span>Smazat účet a všechna data</span>
-                </button>
-              </div>
             </div>
 
             {/* Nápověda k instalaci PWA na plochu telefonu */}
@@ -1339,6 +1325,21 @@ export const Sidebar = React.memo(function Sidebar({
                   </button>
                 </div>
               </div>
+            </div>
+
+            {/* Nebezpečná zóna až úplně dole pod právními odkazy (zamezuje nechtěnému překliknutí) */}
+            <div className="mt-4 pt-3 border-t border-slate-800/70">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteAccountError(null);
+                  setIsDeleteAccountModalOpen(true);
+                }}
+                className="w-full py-2 px-3 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-500/50 text-rose-300 hover:text-rose-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <span>🗑️</span>
+                <span>Smazat účet a všechna data</span>
+              </button>
             </div>
 
             {/* Spodní bezpečná zóna pro scroll (safe-area padding) */}

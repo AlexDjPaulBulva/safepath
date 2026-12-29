@@ -248,7 +248,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       const alightCoord: [number, number] = [tRoute.alightStop.lng, tRoute.alightStop.lat];
 
       if (tOverlay.startPoint && w1.length >= 1) {
-        if (Math.hypot(w1[0][0] - tOverlay.startPoint.lng, w1[0][1] - tOverlay.startPoint.lat) > 0.00002) {
+        if (Math.hypot(w1[0][0] - tOverlay.startPoint.lng, w1[0][1] - tOverlay.startPoint.lat) > 0.00001) {
           w1.unshift([tOverlay.startPoint.lng, tOverlay.startPoint.lat]);
         } else {
           w1[0] = [tOverlay.startPoint.lng, tOverlay.startPoint.lat];
@@ -256,23 +256,27 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       }
       if (w1.length >= 1) {
         const lastW1 = w1[w1.length - 1];
-        if (Math.hypot(lastW1[0] - boardCoord[0], lastW1[1] - boardCoord[1]) > 0.00002) {
+        if (Math.hypot(lastW1[0] - boardCoord[0], lastW1[1] - boardCoord[1]) > 0.00001) {
           w1.push(boardCoord);
         } else {
           w1[w1.length - 1] = boardCoord;
         }
       }
       if (transit.length >= 1) {
-        if (Math.hypot(transit[0][0] - boardCoord[0], transit[0][1] - boardCoord[1]) > 0.00002) {
+        if (Math.hypot(transit[0][0] - boardCoord[0], transit[0][1] - boardCoord[1]) > 0.00001) {
           transit.unshift(boardCoord);
+        } else {
+          transit[0] = boardCoord;
         }
         const lastT = transit[transit.length - 1];
-        if (Math.hypot(lastT[0] - alightCoord[0], lastT[1] - alightCoord[1]) > 0.00002) {
+        if (Math.hypot(lastT[0] - alightCoord[0], lastT[1] - alightCoord[1]) > 0.00001) {
           transit.push(alightCoord);
+        } else {
+          transit[transit.length - 1] = alightCoord;
         }
       }
       if (w2.length >= 1) {
-        if (Math.hypot(w2[0][0] - alightCoord[0], w2[0][1] - alightCoord[1]) > 0.00002) {
+        if (Math.hypot(w2[0][0] - alightCoord[0], w2[0][1] - alightCoord[1]) > 0.00001) {
           w2.unshift(alightCoord);
         } else {
           w2[0] = alightCoord;
@@ -280,7 +284,7 @@ export const Map = React.memo(function Map(props: MapEngineProps) {
       }
       if (tOverlay.endPoint && w2.length >= 1) {
         const lastW2 = w2[w2.length - 1];
-        if (Math.hypot(lastW2[0] - tOverlay.endPoint.lng, lastW2[1] - tOverlay.endPoint.lat) > 0.00002) {
+        if (Math.hypot(lastW2[0] - tOverlay.endPoint.lng, lastW2[1] - tOverlay.endPoint.lat) > 0.00001) {
           w2.push([tOverlay.endPoint.lng, tOverlay.endPoint.lat]);
         } else {
           w2[w2.length - 1] = [tOverlay.endPoint.lng, tOverlay.endPoint.lat];

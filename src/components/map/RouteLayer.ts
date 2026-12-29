@@ -609,6 +609,83 @@ export interface TransitStopOverlayPoint {
   lineLabel?: string;
 }
 
+type LabelPlacement = 'top' | 'bottom' | 'left' | 'right';
+
+/**
+ * Přesně ukotví začátek nebo konec polyline na referenční souřadnici zastávky/bodu,
+ * aby zelená pěší čára, marker zastávky i čára MHD sdílely identické souřadnice.
+ */
+function snapLineEndpoint(
+  coords: [number, number][],
+  exactPt: [number, number],
+  side: 'start' | 'end'
+): [number, number][] {
+  if (!coords || coords.length === 0) return coords;
+  const idx = side === 'start' ? 0 : coords.length - 1;
+  const dist = Math.hypot(coords[idx][0] - exactPt[0], coords[idx][1] - exactPt[1]);
+  if (dist === 0) return coords;
+  const next = [...coords];
+  if (dist > 0.00001) {
+    if (side === 'start') {
+      next.unshift([exactPt[0], exactPt[1]]);
+    } else {
+      next.push([exactPt[0], exactPt[1]]);
+    }
+  } else {
+    next[idx] = [exactPt[0], exactPt[1]];
+  }
+  return next;
+}
+
+/**
+ * Vybere volnou světovou stranu pro popisek zastávky („Nástup“ / „Výstup“),
+ * aby text nezakrýval napojenou pěší čáru ani linku MHD.
+ */
+function computeBestStopLabelPlacement(
+  stopCoord: [number, number],
+  incidentVectors: [number, number][]
+): LabelPlacement {
+  const candidates: Array<{ placement: LabelPlacement; dir: [number, number]; bias: number }> = [
+    { placement: 'top', dir: [0, 1], bias: 0.08 },      // popisek nad bodem
+    { placement: 'bottom', dir: [0, -1], bias: 0.06 },  // popisek pod bodem
+    { placement: 'right', dir: [1, 0], bias: 0.02 },
+    { placement: 'left', dir: [-1, 0], bias: 0.0 }
+  ];
+
+  // Převod do metrově přiměřeného směru (cos(50°) ≈ 0.64)
+  const normalizedDirs = incidentVectors
+    .map(([dx, dy]) => {
+      const mx = dx * 0.64;
+      const my = dy;
+      const len = Math.hypot(mx, my);
+      return len > 1e-7 ? ([mx / len, my / len] as [number, number]) : null;
+    })
+    .filter((v): v is [number, number] => v !== null);
+
+  if (normalizedDirs.length === 0) return 'bottom';
+
+  let bestPlacement: LabelPlacement = 'bottom';
+  let bestScore = -Infinity;
+
+  for (const cand of candidates) {
+    // Čím menší maximální cos úhlu k jakémukoli připojenému segmentu, tím volnější strana
+    let maxAlignment = -1;
+    for (const v of normalizedDirs) {
+      const dot = cand.dir[0] * v[0] + cand.dir[1] * v[1];
+      if (dot > maxAlignment) maxAlignment = dot;
+    }
+    const clearanceScore = -maxAlignment + cand.bias;
+    if (clearanceScore > bestScore) {
+      bestScore = clearanceScore;
+      bestPlacement = cand.placement;
+    }
+  }
+
+  // Zkontroluj případné příliš těsné zarovnání se stopCoord (unused guard)
+  void stopCoord;
+  return bestPlacement;
+}
+
 /**
  * Vyčistí vrstvu úseku MHD, 2. pěší úsek i štítky zastávek.
  */
@@ -632,24 +709,68 @@ export function clearTransitRouteOverlay(map?: maplibregl.Map | null): void {
 }
 
 /**
- * Vykreslí GPU vrstvy úseku jízdy MHD (plná modrá linka s bílým lemem + kruhy a popisky nástupní/výstupní zastávky).
+ * Vykreslí GPU vrstvy úseku jízdy MHD (plná linka s bílým lemem + kruhy a popisky nástupní/výstupní zastávky).
  */
 export function renderTransitRouteOverlay(
   map: maplibregl.Map,
   transitCoordsRaw: [number, number][],
   stops: TransitStopOverlayPoint[],
-  transitColor: string = OFFICIAL_METRO_COLORS.SURFACE
+  transitColor: string = OFFICIAL_METRO_COLORS.SURFACE,
+  walkContext?: { walk1Coords?: [number, number][]; walk2Coords?: [number, number][] }
 ): void {
   if (!map || !map.getStyle()) return;
 
   const resolvedColor = resolveOfficialTransitColor(stops[0]?.lineLabel, transitColor);
-  const transitCoords = normalizeRouteCoords(transitCoordsRaw);
+  let transitCoords = normalizeRouteCoords(transitCoordsRaw);
   if (transitCoords.length < 2) {
     clearTransitRouteOverlay(map);
     return;
   }
 
-  const nextSig = `${computeSegmentsSignature([transitCoords])}_${resolvedColor}_${stops.map(s => s.label).join('|')}`;
+  // Zaručit přesnou shodu koncových bodů MHD trasy se značkami Nástup a Výstup
+  const boardStop = stops.find((s) => s.kind === 'board');
+  const alightStop = stops.find((s) => s.kind === 'alight');
+  if (boardStop) {
+    transitCoords = snapLineEndpoint(transitCoords, [boardStop.lng, boardStop.lat], 'start');
+  }
+  if (alightStop) {
+    transitCoords = snapLineEndpoint(transitCoords, [alightStop.lng, alightStop.lat], 'end');
+  }
+
+  const pickVectorFrom = (origin: [number, number], target?: [number, number]): [number, number] | null => {
+    if (!target) return null;
+    const dx = target[0] - origin[0];
+    const dy = target[1] - origin[1];
+    return Math.hypot(dx, dy) > 1e-7 ? [dx, dy] : null;
+  };
+
+  const w1 = walkContext?.walk1Coords || [];
+  const w2 = walkContext?.walk2Coords || [];
+  const stopPlacements = stops.map((s) => {
+    const pt: [number, number] = [s.lng, s.lat];
+    const vectors: [number, number][] = [];
+    if (s.kind === 'board') {
+      const tVec = pickVectorFrom(pt, transitCoords[Math.min(1, transitCoords.length - 1)]);
+      if (tVec) vectors.push(tVec);
+      if (w1.length >= 2) {
+        const wVec = pickVectorFrom(pt, w1[w1.length - 2]);
+        if (wVec) vectors.push(wVec);
+      }
+    } else {
+      const tVec = pickVectorFrom(pt, transitCoords[Math.max(0, transitCoords.length - 2)]);
+      if (tVec) vectors.push(tVec);
+      if (w2.length >= 2) {
+        const wVec = pickVectorFrom(pt, w2[1]);
+        if (wVec) vectors.push(wVec);
+      }
+    }
+    return computeBestStopLabelPlacement(pt, vectors);
+  });
+
+  const stopsSig = stops
+    .map((s, idx) => `${s.label}@${s.lng.toFixed(6)},${s.lat.toFixed(6)}:${stopPlacements[idx]}`)
+    .join('|');
+  const nextSig = `${computeSegmentsSignature([transitCoords])}_${resolvedColor}_${stopsSig}`;
   const sourcesExist = Boolean(map.getSource(TRANSIT_ROUTE_SOURCE_ID) && map.getSource(TRANSIT_STOPS_SOURCE_ID));
   const needsUpdate = !sourcesExist || lastTransitSignature.get(map) !== nextSig;
   lastTransitSignature.set(map, nextSig);
@@ -665,12 +786,13 @@ export function renderTransitRouteOverlay(
 
   const stopsFc: GeoJSON.FeatureCollection<GeoJSON.Point> = {
     type: 'FeatureCollection',
-    features: stops.map((s) => ({
+    features: stops.map((s, idx) => ({
       type: 'Feature',
       properties: {
         label: s.label,
         kind: s.kind,
-        color: resolvedColor
+        color: resolvedColor,
+        labelPlacement: stopPlacements[idx]
       },
       geometry: { type: 'Point', coordinates: [s.lng, s.lat] }
     }))
@@ -759,8 +881,22 @@ export function renderTransitRouteOverlay(
           'text-field': ['get', 'label'],
           'text-font': ['Noto Sans Bold'],
           'text-size': 11.5,
-          'text-offset': [0, 1.35],
-          'text-anchor': 'top',
+          'text-offset': [
+            'match',
+            ['get', 'labelPlacement'],
+            'top', ['literal', [0, -1.2]],
+            'left', ['literal', [-1.2, 0]],
+            'right', ['literal', [1.2, 0]],
+            ['literal', [0, 1.2]]
+          ],
+          'text-anchor': [
+            'match',
+            ['get', 'labelPlacement'],
+            'top', 'bottom',
+            'left', 'right',
+            'right', 'left',
+            'top'
+          ],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
           'visibility': 'visible'
@@ -801,11 +937,26 @@ export function renderCombinedTransitRoute(
 ): void {
   if (!map || !map.getStyle()) return;
 
-  const w1 = normalizeRouteCoords(params.walk1Coords || []);
-  const w2 = normalizeRouteCoords(params.walk2Coords || []);
-  const transit = normalizeRouteCoords(params.transitCoords || []);
+  let w1 = normalizeRouteCoords(params.walk1Coords || []);
+  let w2 = normalizeRouteCoords(params.walk2Coords || []);
+  let transit = normalizeRouteCoords(params.transitCoords || []);
   const isPending = Boolean(params.isPending);
   const transitColor = params.transitColor || '#2563eb';
+
+  // Tvrdé sjednocení sdílených uzlů: konec úvodní pěší čáry == marker Nástup == začátek MHD polyline
+  // (a stejně pro Výstup a začátek závěrečné pěší čáry)
+  const boardStop = params.stops.find((s) => s.kind === 'board');
+  const alightStop = params.stops.find((s) => s.kind === 'alight');
+  if (boardStop) {
+    const boardPt: [number, number] = [boardStop.lng, boardStop.lat];
+    w1 = snapLineEndpoint(w1, boardPt, 'end');
+    transit = snapLineEndpoint(transit, boardPt, 'start');
+  }
+  if (alightStop) {
+    const alightPt: [number, number] = [alightStop.lng, alightStop.lat];
+    transit = snapLineEndpoint(transit, alightPt, 'end');
+    w2 = snapLineEndpoint(w2, alightPt, 'start');
+  }
 
   // Segment 1 (START -> nástupní zastávka) na safe-route-source, koncové body jen pro START a CÍL
   const outerEndpoints: [number, number][] = [];
@@ -818,8 +969,8 @@ export function renderCombinedTransitRoute(
     applyWalkSegments(map, [], isPending);
   }
 
-  // Segment 2 (nástupní zastávka -> výstupní zastávka) plnou modrou linkou na transit-route-source
-  renderTransitRouteOverlay(map, transit, params.stops, transitColor);
+  // Segment 2 (nástupní zastávka -> výstupní zastávka) plnou linkou na transit-route-source
+  renderTransitRouteOverlay(map, transit, params.stops, transitColor, { walk1Coords: w1, walk2Coords: w2 });
 
   // Segment 3 (výstupní zastávka -> CÍL) na samostatném transit-walk2-source
   const glowOpacity = isPending ? 0.50 : DEFAULT_GLOW_OPACITY;
